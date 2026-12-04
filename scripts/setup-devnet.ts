@@ -7,7 +7,7 @@
 import { existsSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { createClient, generateKeyPairSigner, lamports, getAddressEncoder } from "@solana/kit";
-import { solanaRpc } from "@solana/kit-plugin-rpc";
+import { pollingRpc as solanaRpc } from "../shared/pollingRpc";
 import { signer } from "@solana/kit-plugin-signer";
 import { getCreateMintInstructionPlan } from "@solana-program/token";
 import { getTransferSolInstruction } from "@solana-program/system";

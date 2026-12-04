@@ -2,16 +2,19 @@
 // a devnet-only key that is the stand-in mints' authority and every auto-priced listing's pricer.
 import { readFileSync, existsSync } from "node:fs";
 import {
-  createClient, createKeyPairSignerFromBytes, lamports, type Address, type KeyPairSigner,
+  createClient, createKeyPairSignerFromBytes, lamports, sequentialInstructionPlan, singleInstructionPlan, type Address, type KeyPairSigner,
 } from "@solana/kit";
-import { solanaRpc } from "@solana/kit-plugin-rpc";
+import { pollingRpc as solanaRpc } from "../shared/pollingRpc";
 import { signer } from "@solana/kit-plugin-signer";
 import { getMintToATAInstructionPlan } from "@solana-program/token";
 import { getTransferSolInstruction } from "@solana-program/system";
 import { getOptDecoder, getOptSize, OptKind, OptState, PROGRAM_ID, updatePremiumIx, type Opt } from "../clients/sdk";
 import { market, price, type Market } from "../pricing/engine";
 
+import { installRpcRetry } from "../shared/retryFetch";
+
 export const RPC_URL = process.env.RPC_URL ?? "https://api.devnet.solana.com";
+installRpcRetry(RPC_URL);
 const OPS_PATH = new URL("../keys/ops.json", import.meta.url).pathname;
 
 export async function loadSigner(path: string): Promise<KeyPairSigner> {
@@ -59,10 +62,14 @@ export async function faucet(owner: Address, coins: Coin[], marketOf: (t: string
   let sol = 0;
   const opsBal = (await c.rpc.getBalance(c.payer.address).send()).value;
   if (opsBal > 2_000_000_000n) sol = 0.2;
-  const results = [];
-  for (const p of plans) results.push(await c.sendTransaction(p));
-  if (sol) results.push(await c.sendTransaction([getTransferSolInstruction({ source: c.payer, destination: owner, amount: lamports(BigInt(sol * 1e9)) })]));
-  const last_ = results[results.length - 1] as any;
+  // One plan for everything, so the planner packs it into as few transactions as fit:
+  // public devnet refuses the websocket when a drip opens six confirmations at once.
+  if (sol) plans.push(singleInstructionPlan(getTransferSolInstruction({ source: c.payer, destination: owner, amount: lamports(BigInt(sol * 1e9)) })));
+  const result: any = await c.sendTransactions(sequentialInstructionPlan(plans));
+  const sigs: string[] = [];
+  const walk = (r: any) => { if (r?.context?.signature) sigs.push(r.context.signature); (r?.plans ?? []).forEach(walk); };
+  walk(result);
+  const last_ = { context: { signature: sigs[sigs.length - 1] } };
   return { signature: last_?.context?.signature ?? "", minted, sol };
 }
 

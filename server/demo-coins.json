@@ -1,8 +1,50 @@
 [
-  {"symbol": "WIF",   "name": "dogwifhat",         "mainnet": "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm", "kind": "big memecoin",     "devnet": null},
-  {"symbol": "CLAUDIA","name": "CLAUDIA",          "mainnet": "2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM", "kind": "mid cap",          "devnet": null},
-  {"symbol": "BRUH",  "name": "BRUH",              "mainnet": "PgFtGGquvnv2zEkjG2N2QPvBTBrafuExGYEqahRpump", "kind": "pump.fun, 4 weeks old", "devnet": null},
-  {"symbol": "JOB",   "name": "JOB",               "mainnet": "9Pq7aLAbhDG2tTnS22cm6kuysZVcZpLFE368HWuypump", "kind": "pump.fun, 5 weeks old", "devnet": null},
-  {"symbol": "NIO",   "name": "NIO",               "mainnet": "7SL2VnfYsChvog5oQY9Nmtqu1wceaMiQzWoqoLQpump", "kind": "small cap",        "devnet": null},
-  {"symbol": "SPCXx", "name": "SpaceX xStock",     "mainnet": "Xs3oZwbHvqis4NYcf4YKWmEia2eC84wSiVrcYcTqpH8", "kind": "tokenized stock",  "devnet": null}
+  {
+    "symbol": "WIF",
+    "name": "dogwifhat",
+    "mainnet": "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm",
+    "kind": "big memecoin",
+    "devnet": "3442DG9wrpNFSCaA9ci8Zj37Fo5wXheLrFA7kDaWhdic",
+    "decimals": 6
+  },
+  {
+    "symbol": "CLAUDIA",
+    "name": "CLAUDIA",
+    "mainnet": "2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM",
+    "kind": "mid cap",
+    "devnet": "4UjKhDLB15JnSBzuRKQz1xJhGj3fSa6cnVRA7h1keTpj",
+    "decimals": 6
+  },
+  {
+    "symbol": "BRUH",
+    "name": "BRUH",
+    "mainnet": "PgFtGGquvnv2zEkjG2N2QPvBTBrafuExGYEqahRpump",
+    "kind": "pump.fun, 4 weeks old",
+    "devnet": "9cfbMvFSdvke97Q5NyhwgHZp24LVP5BgYsP6dcCPAQT2",
+    "decimals": 6
+  },
+  {
+    "symbol": "JOB",
+    "name": "JOB",
+    "mainnet": "9Pq7aLAbhDG2tTnS22cm6kuysZVcZpLFE368HWuypump",
+    "kind": "pump.fun, 5 weeks old",
+    "devnet": "J6j6He9YAq3Hwn6hh397myDtmmuVgPPJ2RWQcpJhnL4j",
+    "decimals": 6
+  },
+  {
+    "symbol": "NIO",
+    "name": "NIO",
+    "mainnet": "7SL2VnfYsChvog5oQY9Nmtqu1wceaMiQzWoqoLQpump",
+    "kind": "small cap",
+    "devnet": "3KTNydhtDWwLUq1sJyX6itzMgkVR5uwtC81eN1FqNB81",
+    "decimals": 6
+  },
+  {
+    "symbol": "SPCXx",
+    "name": "SpaceX xStock",
+    "mainnet": "Xs3oZwbHvqis4NYcf4YKWmEia2eC84wSiVrcYcTqpH8",
+    "kind": "tokenized stock",
+    "devnet": "Gyfu23BftrxiwUTBdNfHW75kvKAd1XDxzYHvU1smQgUr",
+    "decimals": 6
+  }
 ]
