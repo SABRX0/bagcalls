@@ -5,13 +5,14 @@
 // small coins actually have). The quote is the higher of the two plus a
 // loading, so the seller is never paid less than the textbook price.
 
-const BASE = "https://pro-api.coingecko.com/api/v3/onchain";
+const ROOT = "https://pro-api.coingecko.com/api/v3";
+const BASE = ROOT + "/onchain";
 const KEY = process.env.CG_KEY;
-if (!KEY) throw new Error("CG_KEY not set (read it from Keychain, never a file)");
 
-async function cg(path: string): Promise<any> {
+async function cg(path: string, base = BASE): Promise<any> {
   for (let attempt = 0; attempt < 3; attempt++) {
-    const r = await fetch(BASE + path, { headers: { "x-cg-pro-api-key": KEY! } });
+    if (!KEY) throw new Error("CG_KEY not set (read it from Keychain, never a file)");
+    const r = await fetch(base + path, { headers: { "x-cg-pro-api-key": KEY } });
     if (r.status === 429) { await Bun.sleep(1500 * (attempt + 1)); continue; }
     if (!r.ok) throw new Error(`CoinGecko ${r.status} on ${path}`);
     return r.json();
@@ -91,10 +92,18 @@ export function bsCall(k: number, vol: number, years: number): number {
   return normCdf(d1) - k * normCdf(d1 - s);
 }
 
+export type Kind = "call" | "put";
+
+// Black-Scholes put by put-call parity (r = 0): P = C - (1 - k)
+export function bsPut(k: number, vol: number, years: number): number {
+  return Math.max(bsCall(k, vol, years) - (1 - k), 0);
+}
+
 // Block bootstrap: resample 24h blocks of real returns so pumps and dumps keep their shape.
-export function bootstrapCall(returns: number[], k: number, hours: number, paths = 20000, block = 24): { price: number; pItm: number } {
-  if (returns.length < block * 3) return { price: NaN, pItm: NaN };
-  // de-mean: we price the shape of moves, not the trend of the last month
+// Returns end prices as multiples of spot, rescaled so their mean is exactly 1.
+export function bootstrapEnds(returns: number[], hours: number, paths = 20000, block = 24): Float64Array | null {
+  if (returns.length < block * 3) return null;
+  // de-mean: price the shape of moves, not the trend of the last month
   const mu = returns.reduce((a, b) => a + b, 0) / returns.length;
   const r = returns.map(x => x - mu);
   const nBlocks = Math.ceil(hours / block);
@@ -110,56 +119,111 @@ export function bootstrapCall(returns: number[], k: number, hours: number, paths
     mean += ends[p];
   }
   mean /= paths;
-  // martingale correction: rescale so E[S_T] = spot, otherwise convexity alone inflates the call
-  let payoff = 0, itm = 0;
-  for (let p = 0; p < paths; p++) {
-    const st = ends[p] / mean;
-    if (st > k) { payoff += st - k; itm++; }
-  }
-  return { price: payoff / paths, pItm: itm / paths };
+  // martingale correction: E[S_T] = spot, otherwise convexity alone inflates calls
+  for (let p = 0; p < paths; p++) ends[p] /= mean;
+  return ends;
 }
 
-export type Quote = {
-  token: string; pool: Pool; spotUsd: number; strikeMult: number; days: number;
-  volAnnual: number; hoursOfData: number;
-  bsPerToken: number; bootPerToken: number; premiumPerToken: number; premiumPctOfSpot: number;
-  pItm: number; maxTokensSellable: number; warnings: string[];
-  biggestHourUp: number; biggestHourDown: number; change30d: number;
+export function payoffFromEnds(ends: Float64Array, k: number, kind: Kind): { price: number; pItm: number } {
+  let pay = 0, itm = 0;
+  for (const st of ends) {
+    const v = kind === "call" ? st - k : k - st;
+    if (v > 0) { pay += v; itm++; }
+  }
+  return { price: pay / ends.length, pItm: itm / ends.length };
+}
+
+// SOL/USD, cached for a minute: strikes and premiums settle in SOL
+let solCache = { at: 0, usd: 0 };
+export async function solUsd(): Promise<number> {
+  if (Date.now() - solCache.at < 60_000 && solCache.usd > 0) return solCache.usd;
+  const d = await cg("/simple/price?ids=solana&vs_currencies=usd", ROOT);
+  solCache = { at: Date.now(), usd: Number(d.solana.usd) };
+  return solCache.usd;
+}
+
+export type Safety = {
+  name: string; symbol: string; image: string | null; mintAuthority: boolean; freezeAuthority: boolean;
+  honeypot: string; holders: number | null; top10Pct: number | null; gtScore: number | null; categories: string[];
 };
 
-const LOADING = 1.15; // 15% over fair value goes to the seller as edge for taking the other side
-
-export async function quote(token: string, strikeMult = 2, days = 7): Promise<Quote> {
-  const pool = await topPool(token);
-  const series = await hourlyCloses(pool.address, token, 720);
-  const closes = series.map(s => s.c);
-  const rets = logReturns(closes);
-  const spot = closes[closes.length - 1];
-  const vol = ewmaVol(rets);
-  const years = days / 365;
-  const bs = bsCall(strikeMult, vol, years);
-  const boot = bootstrapCall(rets, strikeMult, days * 24);
-  const fair = Number.isFinite(boot.price) ? Math.max(bs, boot.price) : bs;
-  const premiumFrac = fair * LOADING;
-  const warnings: string[] = [];
-  if (series.length < 24 * 7) warnings.push(`only ${series.length}h of history: price is a guess`);
-  if (pool.liquidityUsd < 20000) warnings.push(`thin pool ($${Math.round(pool.liquidityUsd)}): exercising buyer may not be able to sell`);
-  // How many tokens can be sold into the top pool for <=10% impact, assuming constant product, token side = half the reserve.
-  const tokenReserve = (pool.liquidityUsd / 2) / spot;
-  const maxSell = tokenReserve * (1 / 0.9 - 1);
+export async function safety(token: string): Promise<Safety> {
+  const a = (await cg(`/networks/solana/tokens/${token}/info`)).data?.attributes ?? {};
   return {
-    token, pool, spotUsd: spot, strikeMult, days, volAnnual: vol, hoursOfData: series.length,
-    bsPerToken: bs * spot, bootPerToken: boot.price * spot, premiumPerToken: premiumFrac * spot,
-    premiumPctOfSpot: premiumFrac * 100, pItm: boot.pItm, maxTokensSellable: maxSell, warnings,
-    // shown next to every quote so a buyer can see why a premium is high
-    biggestHourUp: Math.exp(Math.max(0, ...rets)) - 1,
-    biggestHourDown: Math.exp(Math.min(0, ...rets)) - 1,
-    change30d: closes[closes.length - 1] / closes[0] - 1,
+    name: a.name ?? "?", symbol: a.symbol ?? "?", image: a.image_url ?? null,
+    mintAuthority: a.mint_authority === "yes", freezeAuthority: a.freeze_authority === "yes",
+    honeypot: a.is_honeypot ?? "unknown", holders: a.holders?.count ?? null,
+    top10Pct: a.holders?.distribution_percentage?.top_10 != null ? Number(a.holders.distribution_percentage.top_10) : null,
+    gtScore: a.gt_score ?? null, categories: a.categories ?? [],
   };
 }
 
+// Everything that does not depend on strike: fetched once per token, reused for every strike and expiry.
+export type Market = {
+  token: string; pool: Pool; safety: Safety; spotUsd: number; spotSol: number; volAnnual: number;
+  hoursOfData: number; returns: number[]; biggestHourUp: number; biggestHourDown: number; change30d: number;
+  maxTokensTradable: number; warnings: string[]; closes: { t: number; c: number }[];
+};
+
+export async function market(token: string): Promise<Market> {
+  const [pool, sec, sol] = await Promise.all([topPool(token), safety(token), solUsd()]);
+  const series = await hourlyCloses(pool.address, token, 720);
+  if (series.length < 2) throw new Error("not enough price history on CoinGecko");
+  const closes = series.map(s => s.c);
+  const rets = logReturns(closes);
+  const spot = closes[closes.length - 1];
+  const warnings: string[] = [];
+  if (series.length < 24 * 7) warnings.push(`Only ${Math.round(series.length / 24)} days of history, so this price is a rough guess.`);
+  if (pool.liquidityUsd < 20000) warnings.push(`Thin pool ($${Math.round(pool.liquidityUsd).toLocaleString()}). Coins received on exercise may be hard to sell.`);
+  if (sec.freezeAuthority) warnings.push("Freeze authority is live. The issuer could freeze the vault holding these coins.");
+  if (sec.mintAuthority) warnings.push("Mint authority is live. The issuer can print more of this coin.");
+  if (sec.honeypot === "yes") warnings.push("Flagged as a honeypot: coins may not be sellable at all.");
+  // Constant product, token side holds half the reserve: tokens tradable for <=10% price impact either way.
+  const tokenReserve = (pool.liquidityUsd / 2) / spot;
+  return {
+    token, pool, safety: sec, spotUsd: spot, spotSol: spot / sol, volAnnual: ewmaVol(rets), hoursOfData: series.length,
+    returns: rets, biggestHourUp: Math.exp(Math.max(0, ...rets)) - 1, biggestHourDown: Math.exp(Math.min(0, ...rets)) - 1,
+    change30d: closes[closes.length - 1] / closes[0] - 1, maxTokensTradable: tokenReserve * (1 / 0.9 - 1), warnings, closes: series,
+  };
+}
+
+export type Quote = {
+  kind: Kind; strikeMult: number; days: number; strikeUsd: number;
+  bsPct: number; bootPct: number; fairPct: number; premiumPct: number; premiumPerTokenUsd: number; pItm: number;
+};
+
+export const LOADING = 1.15; // 15% over fair value goes to the writer as edge for taking the other side
+
+// Prices one strike from a Market. Pass shared `ends` to price a whole ladder off the same simulated paths.
+export function price(m: Market, kind: Kind, strikeMult: number, days: number, ends?: Float64Array | null): Quote {
+  const years = days / 365;
+  const bs = kind === "call" ? bsCall(strikeMult, m.volAnnual, years) : bsPut(strikeMult, m.volAnnual, years);
+  const e = ends === undefined ? bootstrapEnds(m.returns, days * 24) : ends;
+  const boot = e ? payoffFromEnds(e, strikeMult, kind) : { price: NaN, pItm: NaN };
+  const fair = Number.isFinite(boot.price) ? Math.max(bs, boot.price) : bs;
+  const prem = fair * LOADING;
+  return {
+    kind, strikeMult, days, strikeUsd: strikeMult * m.spotUsd,
+    bsPct: bs * 100, bootPct: boot.price * 100, fairPct: fair * 100, premiumPct: prem * 100,
+    premiumPerTokenUsd: prem * m.spotUsd, pItm: boot.pItm,
+  };
+}
+
+export const CALL_LADDER = [1.1, 1.2, 1.3, 1.5, 2, 3, 5];
+export const PUT_LADDER = [0.9, 0.8, 0.7, 0.5, 0.3];
+
+// Whole ladder for one kind and expiry, plus the suggested strike: the first rung with
+// roughly a one in six chance of finishing in the money.
+export function ladder(m: Market, kind: Kind, days: number) {
+  const ends = bootstrapEnds(m.returns, days * 24);
+  const rungs = (kind === "call" ? CALL_LADDER : PUT_LADDER).map(k => price(m, kind, k, days, ends));
+  const pick = rungs.find(q => q.pItm <= 0.17) ?? rungs[rungs.length - 1];
+  return { kind, days, suggested: pick.strikeMult, rungs };
+}
+
 if (import.meta.main) {
-  const [token, k, d] = process.argv.slice(2);
-  const q = await quote(token, Number(k ?? 2), Number(d ?? 7));
-  console.log(JSON.stringify(q, null, 2));
+  const [token, kind, k, d] = process.argv.slice(2);
+  const m = await market(token);
+  console.log(m.safety.symbol, "vol", (m.volAnnual * 100).toFixed(0) + "%", m.warnings);
+  console.log(JSON.stringify(price(m, (kind ?? "call") as Kind, Number(k ?? 2), Number(d ?? 7)), null, 2));
 }

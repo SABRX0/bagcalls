@@ -4,7 +4,7 @@ Options on any Solana token. Holders lock coins they already own and sell calls 
 
 ## The long tail problem
 
-Options exist for BTC, ETH and SOL. They do not exist for the other 51 million tokens, and two things block them.
+Options exist for a handful of big coins. They do not exist for the other 51 million tokens, and two things block them.
 
 1. Nobody can price them. Black Scholes needs a volatility number, and nobody publishes one for a four week old pump.fun coin.
 2. Nobody trusts a price feed for them. A cash settled option needs an oracle at expiry, and an oracle on a $40k pool can be pushed with a few thousand dollars.

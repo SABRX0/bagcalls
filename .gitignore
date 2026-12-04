@@ -6,3 +6,4 @@ test-ledger/
 *.key
 keys/
 .surfpool/
+app/dist/

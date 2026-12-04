@@ -5,21 +5,34 @@
   "scripts": {
     "codegen": "bun run scripts/codegen.ts",
     "test": "bun test tests/",
-    "server": "bun run server/server.ts"
+    "server": "bun run server/server.ts",
+    "build": "vite build app",
+    "dev": "vite app"
   },
   "dependencies": {
     "@solana-program/system": "^0.16.0",
     "@solana-program/token": "^0.18.0",
     "@solana-program/token-2022": "^0.20.2",
     "@solana/kit": "^8.6.0",
-    "@solana/program-client-core": "^8.6.0"
+    "@solana/kit-plugin-rpc": "^0.23.0",
+    "@solana/kit-plugin-wallet": "^0.23.0",
+    "@solana/program-client-core": "^8.6.0",
+    "@solana/react": "^8.6.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "swr": "^2.5.1"
   },
   "devDependencies": {
     "@codama/nodes-from-anchor": "^1.5.6",
     "@codama/renderers-js": "^2.9.1",
     "@solana/kit-plugin-litesvm": "^0.23.0",
     "@solana/kit-plugin-signer": "^0.23.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
     "codama": "^1.11.0",
-    "litesvm": "^1.6.3"
+    "litesvm": "^1.6.3",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
   }
 }
