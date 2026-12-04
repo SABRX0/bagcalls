@@ -1,0 +1,8 @@
+[
+  {"symbol": "WIF",   "name": "dogwifhat",         "mainnet": "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm", "kind": "big memecoin",     "devnet": null},
+  {"symbol": "CLAUDIA","name": "CLAUDIA",          "mainnet": "2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM", "kind": "mid cap",          "devnet": null},
+  {"symbol": "BRUH",  "name": "BRUH",              "mainnet": "PgFtGGquvnv2zEkjG2N2QPvBTBrafuExGYEqahRpump", "kind": "pump.fun, 4 weeks old", "devnet": null},
+  {"symbol": "JOB",   "name": "JOB",               "mainnet": "9Pq7aLAbhDG2tTnS22cm6kuysZVcZpLFE368HWuypump", "kind": "pump.fun, 5 weeks old", "devnet": null},
+  {"symbol": "NIO",   "name": "NIO",               "mainnet": "7SL2VnfYsChvog5oQY9Nmtqu1wceaMiQzWoqoLQpump", "kind": "small cap",        "devnet": null},
+  {"symbol": "SPCXx", "name": "SpaceX xStock",     "mainnet": "Xs3oZwbHvqis4NYcf4YKWmEia2eC84wSiVrcYcTqpH8", "kind": "tokenized stock",  "devnet": null}
+]

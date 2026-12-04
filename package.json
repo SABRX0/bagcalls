@@ -1,0 +1,25 @@
+{
+  "name": "bagcalls",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "codegen": "bun run scripts/codegen.ts",
+    "test": "bun test tests/",
+    "server": "bun run server/server.ts"
+  },
+  "dependencies": {
+    "@solana-program/system": "^0.16.0",
+    "@solana-program/token": "^0.18.0",
+    "@solana-program/token-2022": "^0.20.2",
+    "@solana/kit": "^8.6.0",
+    "@solana/program-client-core": "^8.6.0"
+  },
+  "devDependencies": {
+    "@codama/nodes-from-anchor": "^1.5.6",
+    "@codama/renderers-js": "^2.9.1",
+    "@solana/kit-plugin-litesvm": "^0.23.0",
+    "@solana/kit-plugin-signer": "^0.23.0",
+    "codama": "^1.11.0",
+    "litesvm": "^1.6.3"
+  }
+}

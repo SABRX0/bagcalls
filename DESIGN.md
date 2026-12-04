@@ -1,0 +1,126 @@
+# Bag Calls
+
+Options on any Solana token. Holders lock coins they already own and sell calls on them. Buyers get cheap, capped risk upside on coins no options venue will touch.
+
+## The long tail problem
+
+Options exist for BTC, ETH and SOL. They do not exist for the other 51 million tokens, and two things block them.
+
+1. Nobody can price them. Black Scholes needs a volatility number, and nobody publishes one for a four week old pump.fun coin.
+2. Nobody trusts a price feed for them. A cash settled option needs an oracle at expiry, and an oracle on a $40k pool can be pushed with a few thousand dollars.
+
+Bag Calls removes both.
+
+1. Pricing comes from CoinGecko's hourly pool history for that exact token, including its worst and best hours.
+2. Settlement is physical. The buyer pays the strike in SOL and receives the coins. No price is read onchain at any point, so there is nothing to manipulate.
+
+## How a call works
+
+1. **Write.** A seller locks N tokens in a vault owned by the program and lists a call with a strike (total SOL for all N tokens), an expiry, and a premium.
+2. **Buy.** A buyer pays the premium in SOL straight to the seller. The call is now theirs.
+3. **Exercise.** Any time before expiry the buyer can pay the strike to the seller and receive the N tokens.
+4. **Reclaim.** If the call was never bought, the seller can take the tokens back at any time. If it was bought and not exercised, the seller takes them back after expiry.
+
+Every call is fully collateralised by the tokens in its vault. There is no margin, no liquidation and no bad debt, whatever happens to the pool.
+
+## Who uses it and why
+
+**Holders** of a small coin who are not selling anyway. Selling a 2x call earns them SOL now, typically 15 to 30 percent of the position's value per week on young coins. The cost: if the coin more than doubles, they sell at 2x instead of riding it further.
+
+**Buyers** who want upside on a coin without risking the full position. A 2x call on a coin with 800 percent volatility costs about a quarter of the coin's price and pays several times over if it runs.
+
+## Pricing
+
+The quote engine (`pricing/engine.ts`) prices every call from the token's own history.
+
+1. Find the token's deepest pool on CoinGecko.
+2. Pull 30 days of hourly OHLCV. Hours with no trades are filled forward so quiet hours count as zero return.
+3. Compute two fair values:
+   * Black Scholes on EWMA volatility with a three day half life, because young coins change character fast.
+   * A block bootstrap of the token's real hourly returns in 24 hour blocks, 20,000 paths. This keeps the fat tails and the pump and dump shape that a normal distribution misses. Paths are rescaled so expected price equals spot.
+4. Fair value is the higher of the two. The quote adds 15 percent for the seller.
+
+Each quote also shows the chance of finishing in the money, the biggest up and down hour in 30 days and the 30 day change, so a buyer can see why a premium is high.
+
+**Suggested strike.** For each coin the app suggests the strike where the chance of finishing in the money is about one in six. Big coins get near strikes (WIF: 1.1x to 1.2x for 7 days), young coins get far ones (2x or more).
+
+## Liquidity
+
+Liquidity never threatens the system, because every call is fully backed. It matters in three places.
+
+1. **The buyer's exit.** After exercising, the buyer holds coins they may want to sell. Each quote shows how many tokens the top pool can absorb at under 10 percent price impact, and the app warns when a call is larger than that.
+2. **Exercise value.** The portfolio screen values an in the money call at what the coins would actually fetch after slippage, not at the last traded price.
+3. **Thin pools.** Under $20k of pool liquidity, the quote carries a warning and the app caps the suggested size.
+
+## What can go wrong, and the answer to each
+
+| Risk | Answer |
+|---|---|
+| A listing's premium goes stale when the coin moves, and someone buys a deep in the money call for a cheap premium | Each listing has an offer deadline. Sellers can switch on auto pricing: they name a pricer key that may only change the premium, never touch the coins, and never set it below a floor the seller chose. The pricer service reprices every listing every minute from the quote engine. |
+| The seller raises the premium just before a buyer's transaction lands | The buyer signs a maximum premium. The program rejects the buy if the premium is higher. |
+| Someone pumps a thin pool to push a call in the money | The seller receives exactly the strike they asked for. The worst case is missing upside beyond the strike, which they accepted when selling. Nobody can be drained. |
+| The token's mint or freeze authority is still live, so the issuer could freeze the vault | The app reads CoinGecko's token security data and shows a red warning before anyone writes or buys a call on that coin. |
+| Token 2022 transfer fees leave less in the vault than expected | Release always moves the vault's real balance, so nothing is stranded. The UI shows the expected amount after fees. |
+| The buyer forgets to exercise an in the money call | The portfolio screen counts down to expiry and shows the exercise value in SOL. Optional Telegram alert one hour before expiry. |
+| A buyer wants out before expiry | The buyer can transfer the call to another wallet, so a call can be resold. |
+| Pricing data is missing or too short | Under seven days of history the quote is labelled a guess. With no CoinGecko pool the coin cannot be quoted. |
+
+## Fees
+
+1 percent of every premium goes to a protocol treasury, set in a config account so the rate is visible onchain. Nothing is charged on exercise or reclaim.
+
+## Onchain program
+
+Anchor program `bag_calls`.
+
+**Accounts**
+
+* `Config`: admin, treasury, fee in basis points.
+* `Call`: seller, buyer, mint, nonce, amount, strike, premium, premium floor, pricer, offer deadline, expiry, state. Seeds: `call`, seller, mint, nonce.
+* Vault: the associated token account of the `Call` account.
+
+**Instructions**
+
+| Instruction | Signer | What it does |
+|---|---|---|
+| `init_config` | admin | Sets treasury and fee once |
+| `write_call` | seller | Locks tokens, lists the call |
+| `update_premium` | seller or pricer | Changes the premium and offer deadline, never below the floor |
+| `buy_call` | buyer | Pays the premium (minus fee) to the seller and the fee to the treasury |
+| `transfer_call` | buyer | Hands the call to another wallet |
+| `exercise` | buyer | Pays the strike, receives the tokens, closes the call |
+| `reclaim` | seller | Takes tokens back if unsold, or after expiry if unexercised |
+
+Writing several lots of the same position is several `write_call` instructions in one transaction, so buyers can take a slice.
+
+## Screens
+
+1. **Markets.** Every supported coin with its price, 30 day volatility, suggested strike, the weekly yield a seller would earn at that strike, and open listings.
+2. **Coin.** 30 day chart, a strike ladder with premium and chance of profit for each strike, the order book of listings marked cheap, fair or rich against fair value, and the write form.
+3. **Write.** Amount, lots, strike, expiry, premium (prefilled from the quote), auto pricing switch with floor. Shows the SOL earned now and the worst case in plain words.
+4. **Portfolio.** Calls I sold and calls I hold, with live value, exercise value after slippage, countdowns and the right button for each state.
+5. **Demo faucet.** On devnet, gives a judge stand in tokens and devnet SOL so they can try both sides in two minutes.
+
+## Devnet stand ins
+
+Real long tail coins only exist on mainnet. On devnet the app mints stand in tokens (WIF, CLAUDIA, BRUH, JOB, NIO and the SpaceX xStock) whose prices and quotes come from the live mainnet tokens on CoinGecko. Everything onchain is real devnet state; every number is real mainnet data.
+
+## Demo, three minutes
+
+1. The problem in one screen: options exist for three coins, not 51 million.
+2. Pick BRUH, four weeks old. The engine prices a 7 day 2x call at about 25 percent of spot and shows why: a +46 percent hour last week.
+3. Seller writes three lots with auto pricing on. SOL lands in their wallet the moment a buyer takes one.
+4. Buyer view: the call is in the money, exercise value shown after slippage, one tap to exercise, tokens arrive.
+5. The point: no oracle, no liquidation, fully backed, works for any coin CoinGecko tracks.
+
+## Plan to 15 December
+
+| Days | Work |
+|---|---|
+| 4 to 6 Dec | Program with all instructions, tests for every path and every failure, deployed to devnet |
+| 6 to 8 Dec | Pricing API, token security check, pricer service |
+| 8 to 11 Dec | Web app: markets, coin, write, portfolio, faucet |
+| 12 Dec | End to end run on devnet with two wallets, fixes |
+| 13 Dec | README, screenshots, CoinGecko attribution |
+| 14 Dec | Demo video, submission |
+| 15 Dec | Buffer |
