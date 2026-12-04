@@ -1,6 +1,6 @@
 # Bag Calls
 
-Options on any Solana token. Holders lock coins they already own and sell calls on them. Buyers get cheap, capped risk upside on coins no options venue will touch.
+Options on any Solana token. Holders lock coins they already own and sell calls on them. SOL holders lock SOL and sell puts, a standing bid under a coin they would happily buy cheaper. Buyers get capped risk upside, or a floor under their bag, on coins no options venue will touch.
 
 ## The long tail problem
 
@@ -12,7 +12,7 @@ Options exist for a handful of big coins. They do not exist for the other 51 mil
 Bag Calls removes both.
 
 1. Pricing comes from CoinGecko's hourly pool history for that exact token, including its worst and best hours.
-2. Settlement is physical. The buyer pays the strike in SOL and receives the coins. No price is read onchain at any point, so there is nothing to manipulate.
+2. Settlement is physical. A call buyer pays the strike in SOL and receives the coins. A put buyer hands over the coins and receives the strike in SOL. No price is read onchain at any point, so there is nothing to manipulate.
 
 ## How a call works
 
@@ -23,32 +23,45 @@ Bag Calls removes both.
 
 Every call is fully collateralised by the tokens in its vault. There is no margin, no liquidation and no bad debt, whatever happens to the pool.
 
+## How a put works
+
+1. **Write.** A seller locks the strike in SOL inside the option account and lists a put on N tokens, with an expiry and a premium.
+2. **Buy.** A buyer pays the premium. The put is now theirs.
+3. **Exercise.** Any time before expiry the buyer sends the N tokens to the seller and receives the locked SOL.
+4. **Reclaim.** Unsold, the seller takes the SOL back at any time. Sold and unexercised, after expiry.
+
+A put is fully backed by its SOL, so a seller can never owe more than they locked.
+
 ## Who uses it and why
 
 **Holders** of a small coin who are not selling anyway. Selling a 2x call earns them SOL now, typically 15 to 30 percent of the position's value per week on young coins. The cost: if the coin more than doubles, they sell at 2x instead of riding it further.
 
 **Buyers** who want upside on a coin without risking the full position. A 2x call on a coin with 800 percent volatility costs about a quarter of the coin's price and pays several times over if it runs.
 
+**SOL holders** who would buy a coin if it halved. Selling a 0.5x put pays them now; if the coin does halve, they get it at the price they wanted anyway.
+
+**Bag holders** who cannot sell without crashing a thin pool. A put is insurance: it sets a floor and is settled with a counterparty, not the pool. This is the closest thing the long tail has to shorting, with no borrow and no liquidation.
+
 ## Pricing
 
-The quote engine (`pricing/engine.ts`) prices every call from the token's own history.
+The quote engine (`pricing/engine.ts`) prices every call and put from the token's own history.
 
 1. Find the token's deepest pool on CoinGecko.
 2. Pull 30 days of hourly OHLCV. Hours with no trades are filled forward so quiet hours count as zero return.
 3. Compute two fair values:
    * Black Scholes on EWMA volatility with a three day half life, because young coins change character fast.
    * A block bootstrap of the token's real hourly returns in 24 hour blocks, 20,000 paths. This keeps the fat tails and the pump and dump shape that a normal distribution misses. Paths are rescaled so expected price equals spot.
-4. Fair value is the higher of the two. The quote adds 15 percent for the seller.
+4. Fair value is the higher of the two. Puts use put call parity on the Black Scholes side and their own payoff on the bootstrap side. The quote adds 15 percent for the seller.
 
 Each quote also shows the chance of finishing in the money, the biggest up and down hour in 30 days and the 30 day change, so a buyer can see why a premium is high.
 
-**Suggested strike.** For each coin the app suggests the strike where the chance of finishing in the money is about one in six. Big coins get near strikes (WIF: 1.1x to 1.2x for 7 days), young coins get far ones (2x or more).
+**Suggested strike.** For each coin the app suggests the strike where the chance of finishing in the money is about one in six. Big coins get near strikes (WIF: 1.1x to 1.2x for 7 days), young coins get far ones (2x or more for calls, 0.5x or less for puts). Call strikes run 1.1x to 5x, put strikes 0.9x to 0.3x.
 
 ## Liquidity
 
 Liquidity never threatens the system, because every call is fully backed. It matters in three places.
 
-1. **The buyer's exit.** After exercising, the buyer holds coins they may want to sell. Each quote shows how many tokens the top pool can absorb at under 10 percent price impact, and the app warns when a call is larger than that.
+1. **The buyer's exit.** After exercising a call, the buyer holds coins they may want to sell. To exercise a put they need the coins, which they may have to buy. Each quote shows how many tokens the top pool can absorb at under 10 percent price impact, and the app warns when a call is larger than that.
 2. **Exercise value.** The portfolio screen values an in the money call at what the coins would actually fetch after slippage, not at the last traded price.
 3. **Thin pools.** Under $20k of pool liquidity, the quote carries a warning and the app caps the suggested size.
 
@@ -62,6 +75,7 @@ Liquidity never threatens the system, because every call is fully backed. It mat
 | The token's mint or freeze authority is still live, so the issuer could freeze the vault | The app reads CoinGecko's token security data and shows a red warning before anyone writes or buys a call on that coin. |
 | Token 2022 transfer fees leave less in the vault than expected | Release always moves the vault's real balance, so nothing is stranded. The UI shows the expected amount after fees. |
 | The buyer forgets to exercise an in the money call | The portfolio screen counts down to expiry and shows the exercise value in SOL. Optional Telegram alert one hour before expiry. |
+| A put seller ends up owning a coin that went to zero | That is the bet they sold: the most they can lose is the SOL they locked, minus the premium they kept. The app shows this in plain words before they sign. |
 | A buyer wants out before expiry | The buyer can transfer the call to another wallet, so a call can be resold. |
 | Pricing data is missing or too short | Under seven days of history the quote is labelled a guess. With no CoinGecko pool the coin cannot be quoted. |
 
@@ -76,8 +90,8 @@ Anchor program `bag_calls`.
 **Accounts**
 
 * `Config`: admin, treasury, fee in basis points.
-* `Call`: seller, buyer, mint, nonce, amount, strike, premium, premium floor, pricer, offer deadline, expiry, state. Seeds: `call`, seller, mint, nonce.
-* Vault: the associated token account of the `Call` account.
+* `Opt`: kind (call or put), writer, holder, mint, nonce, amount, strike, premium, premium floor, pricer, offer deadline, expiry, state. Seeds: `opt`, writer, mint, nonce.
+* Vault: for a call, the associated token account of the `Opt` account. For a put, the strike SOL sits in the `Opt` account itself.
 
 **Instructions**
 
@@ -85,20 +99,23 @@ Anchor program `bag_calls`.
 |---|---|---|
 | `init_config` | admin | Sets treasury and fee once |
 | `write_call` | seller | Locks tokens, lists the call |
+| `write_put` | seller | Locks the strike in SOL, lists the put |
+| `set_config` | admin | Changes treasury or fee, capped at 5 percent |
 | `update_premium` | seller or pricer | Changes the premium and offer deadline, never below the floor |
-| `buy_call` | buyer | Pays the premium (minus fee) to the seller and the fee to the treasury |
-| `transfer_call` | buyer | Hands the call to another wallet |
-| `exercise` | buyer | Pays the strike, receives the tokens, closes the call |
-| `reclaim` | seller | Takes tokens back if unsold, or after expiry if unexercised |
+| `buy` | buyer | Pays the premium (minus fee) to the seller and the fee to the treasury, and fails if the premium is above the buyer's signed maximum |
+| `transfer_holder` | buyer | Hands the option to another wallet |
+| `exercise_call` | buyer | Pays the strike, receives the tokens, closes the option |
+| `exercise_put` | buyer | Delivers the tokens, receives the strike, closes the option |
+| `reclaim_call`, `reclaim_put` | seller | Takes the collateral back if unsold, or after expiry if unexercised |
 
 Writing several lots of the same position is several `write_call` instructions in one transaction, so buyers can take a slice.
 
 ## Screens
 
-1. **Markets.** Every supported coin with its price, 30 day volatility, suggested strike, the weekly yield a seller would earn at that strike, and open listings.
+1. **Markets.** Every supported coin with its price, 30 day volatility, the suggested call and put strike with the weekly yield a seller earns at each, and open listings.
 2. **Coin.** 30 day chart, a strike ladder with premium and chance of profit for each strike, the order book of listings marked cheap, fair or rich against fair value, and the write form.
 3. **Write.** Amount, lots, strike, expiry, premium (prefilled from the quote), auto pricing switch with floor. Shows the SOL earned now and the worst case in plain words.
-4. **Portfolio.** Calls I sold and calls I hold, with live value, exercise value after slippage, countdowns and the right button for each state.
+4. **Portfolio.** Options I sold and options I hold, with live value, exercise value after slippage, countdowns and the right button for each state.
 5. **Demo faucet.** On devnet, gives a judge stand in tokens and devnet SOL so they can try both sides in two minutes.
 
 ## Devnet stand ins
@@ -107,11 +124,12 @@ Real long tail coins only exist on mainnet. On devnet the app mints stand in tok
 
 ## Demo, three minutes
 
-1. The problem in one screen: options exist for three coins, not 51 million.
+1. The problem in one screen: options exist for a handful of coins, not 51 million.
 2. Pick BRUH, four weeks old. The engine prices a 7 day 2x call at about 25 percent of spot and shows why: a +46 percent hour last week.
 3. Seller writes three lots with auto pricing on. SOL lands in their wallet the moment a buyer takes one.
 4. Buyer view: the call is in the money, exercise value shown after slippage, one tap to exercise, tokens arrive.
-5. The point: no oracle, no liquidation, fully backed, works for any coin CoinGecko tracks.
+5. Flip to puts: a bag holder buys a 0.5x floor on the same coin, priced from the same history.
+6. The point: no oracle, no liquidation, fully backed, works for any coin CoinGecko tracks.
 
 ## Plan to 15 December
 
