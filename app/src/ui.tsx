@@ -65,7 +65,7 @@ export function Chart({ closes, spot, strikes = [] }: { closes: { t: number; c: 
       {strikes.map(s => (
         <g key={s.label} className={`strike ${s.tone}`}>
           <line x1={0} x2={W} y1={logY(s.price)} y2={logY(s.price)} />
-          <text x={10} y={logY(s.price) - 6} textAnchor="start" paintOrder="stroke">{s.label}</text>
+          <text x={10} y={logY(s.price) < 18 ? logY(s.price) + 16 : logY(s.price) - 6} textAnchor="start" paintOrder="stroke">{s.label}</text>
         </g>
       ))}
       <circle cx={x(closes.length - 1)} cy={logY(spot)} r={4} className="dot" />

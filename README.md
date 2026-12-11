@@ -12,16 +12,45 @@ Bag Calls prices from the coin's own hourly pool history, and settles physically
 
 ## How CoinGecko API is used
 
-All pricing and every safety check comes from the CoinGecko Pro API ([pricing/engine.ts](pricing/engine.ts)).
+CoinGecko decides which coins appear, what every option costs, and what warnings a trader sees. Eleven endpoints, all from the Pro API, called from [pricing/engine.ts](pricing/engine.ts) and [server/discover.ts](server/discover.ts).
+
+**Finding coins**
 
 | Endpoint | Used for |
 |---|---|
-| `onchain/networks/solana/tokens/{mint}/pools` | Finds the coin's deepest pool, its liquidity and 24h volume |
-| `onchain/networks/solana/pools/{pool}/ohlcv/hour` | 30 days of hourly closes, the input to both pricing models and the chart |
-| `onchain/networks/solana/tokens/{mint}/info` | Mint and freeze authority, holders and top 10 share, shown as warnings before anyone trades |
-| `simple/price` | SOL in USD, so premiums can be shown in both |
+| `onchain/networks/solana/trending_pools` | The Trending board: what Solana trades right now, pools older than three days, ranked by what a call writer earns this week |
+| `onchain/pools/megafilter` | The Young coins board: pools 3 to 60 days old with $20k+ liquidity that pass the `good_gt_score` and `no_honeypot` checks |
+| `onchain/search/pools` | Search any coin by name or ticker; a pasted mint opens directly |
 
-From the hourly closes the engine computes two fair values and takes the higher: Black Scholes on EWMA volatility with a 72 hour half life, and a block bootstrap of the coin's real hourly returns (24 hour blocks, 20,000 paths, rescaled so expected price equals spot). The bootstrap keeps the fat tails and the +46% hours that a normal curve misses. A 15% loading goes to the seller.
+**Pricing a coin**
+
+| Endpoint | Used for |
+|---|---|
+| `onchain/networks/solana/tokens/{mint}/pools` | Every pool for the coin. The deepest gives the price history; all of them are summed for exit depth. Spoofed pools (millions in reserve, no volume) are dropped |
+| `onchain/networks/solana/pools/{pool}/ohlcv/hour` | 30 days of hourly closes, the input to both pricing models and the chart |
+| `simple/price` | SOL in USD, since strikes and premiums settle in SOL |
+
+**Warnings before anyone trades**
+
+| Endpoint | Used for |
+|---|---|
+| `onchain/networks/solana/tokens/{mint}/info` | Mint and freeze authority, honeypot flag, holder count, top 10 share |
+| `onchain/networks/solana/tokens/{mint}/top_holders` | The largest wallet that is not a pool. Over 15% of supply, the app warns that one seller can gap the price through a strike |
+| `onchain/networks/solana/tokens/{mint}/holders_chart` | Whether holders are arriving or leaving this week |
+
+The coin page lists these sources under every quote.
+
+**The pricing model.** From the hourly closes the engine computes two fair values and takes the higher:
+
+1. Black Scholes on EWMA volatility of 24 hour moves, with a 72 hour half life. Young coins pump and fade inside a day, so hourly volatility scaled up by time overstates how far they travel in a week.
+2. A block bootstrap of the coin's real hourly returns: 24 hour blocks, 20,000 paths, rescaled so the expected price equals spot. It keeps the fat tails a normal curve misses.
+
+Two guards keep one candle from setting the price:
+
+* The first 12 hours of a young coin are left out, because launch candles never repeat.
+* No single hour counts for more than a doubling or a halving.
+
+A 15% loading on top goes to the seller.
 
 ## How Solana is used
 
@@ -36,7 +65,7 @@ The app uses `@solana/kit` with a Codama generated client and Wallet Standard wa
 
 ## Run it
 
-Needs Bun, Rust, Solana CLI 3.1 and Anchor 1.1.
+Needs Bun, Rust, Agave 4.4 and Anchor 1.2 (devnet only accepts SBPF v3 programs, which older toolchains can't build).
 
 ```sh
 bun install
@@ -65,7 +94,10 @@ bun run server                    # app and API on :8787
 
 ## Devnet stand ins
 
-Long tail coins only exist on mainnet. On devnet the app mints stand in tokens for WIF, CLAUDIA, BRUH, JOB, NIO and the SpaceX xStock, and prices them from the live mainnet coins. Everything onchain is real devnet state; every number is real mainnet data. The demo faucet gives a wallet about $500 of each.
+Long tail coins only exist on mainnet. On devnet the app trades stand in tokens priced from the live mainnet coins. Everything onchain is real devnet state; every number is real mainnet data.
+
+* **Demo coins.** Six coins come ready: WIF, CLAUDIA, BRUH, JOB, NIO and the SpaceX xStock. The demo faucet sends a wallet about $500 of each.
+* **Any other coin.** Find it on Trending, Young coins or search, and press "Add". The server mints a devnet twin, sends you $500 of it, and the auto pricer starts covering it. The coin needs three days of history and $10k of liquidity.
 
 ## Layout
 
@@ -74,7 +106,7 @@ Long tail coins only exist on mainnet. On devnet the app mints stand in tokens f
 | `programs/bag_calls` | Anchor program |
 | `pricing/engine.ts` | Quote engine on CoinGecko data |
 | `clients/` | Generated client and a thin SDK |
-| `server/` | Pricing API, faucet, auto pricer |
+| `server/` | Pricing API, discovery lists, faucet, stand ins on demand, auto pricer |
 | `app/` | React web app |
 | `tests/` | Program and pricing tests |
 

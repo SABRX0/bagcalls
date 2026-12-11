@@ -9,7 +9,7 @@ const ROOT = "https://pro-api.coingecko.com/api/v3";
 const BASE = ROOT + "/onchain";
 const KEY = process.env.CG_KEY;
 
-async function cg(path: string, base = BASE): Promise<any> {
+export async function cg(path: string, base = BASE): Promise<any> {
   for (let attempt = 0; attempt < 3; attempt++) {
     if (!KEY) throw new Error("CG_KEY not set (read it from Keychain, never a file)");
     const r = await fetch(base + path, { headers: { "x-cg-pro-api-key": KEY } });
@@ -22,9 +22,11 @@ async function cg(path: string, base = BASE): Promise<any> {
 
 export type Pool = { address: string; name: string; dex: string; liquidityUsd: number; volume24hUsd: number; createdAt: string };
 
-export async function topPool(token: string): Promise<Pool> {
+// Every pool CoinGecko tracks for the token, deepest first. Pools that claim millions in reserve
+// but trade almost nothing are spoofed and get dropped: they would fake both depth and price.
+export async function pools(token: string): Promise<Pool[]> {
   const d = await cg(`/networks/solana/tokens/${token}/pools?page=1`);
-  const pools: Pool[] = (d.data ?? []).map((p: any) => ({
+  const all: Pool[] = (d.data ?? []).map((p: any) => ({
     address: p.attributes.address,
     name: p.attributes.name,
     dex: p.relationships?.dex?.data?.id ?? "?",
@@ -32,9 +34,38 @@ export async function topPool(token: string): Promise<Pool> {
     volume24hUsd: Number(p.attributes.volume_usd?.h24 ?? 0),
     createdAt: p.attributes.pool_created_at,
   }));
-  if (!pools.length) throw new Error("no pools for this token on CoinGecko");
-  pools.sort((a, b) => b.liquidityUsd - a.liquidityUsd);
-  return pools[0];
+  const sane = all.filter(p => !(p.liquidityUsd > 1_000_000 && p.volume24hUsd < p.liquidityUsd * 0.001));
+  if (!sane.length) throw new Error("no pools for this token on CoinGecko");
+  return sane.sort((a, b) => b.liquidityUsd - a.liquidityUsd);
+}
+
+export async function topPool(token: string): Promise<Pool> {
+  return (await pools(token))[0];
+}
+
+export type Holders = { whalePct: number | null; lpPct: number | null; holders7dPct: number | null };
+
+// Who could dump on an option holder: the largest wallet that is not a pool, and whether
+// the holder base is growing or shrinking this week. Both optional, the quote never waits on them.
+export async function holders(token: string, poolAddrs: string[]): Promise<Holders> {
+  const [top, chart] = await Promise.allSettled([
+    cg(`/networks/solana/tokens/${token}/top_holders`),
+    cg(`/networks/solana/tokens/${token}/holders_chart?days=7`),
+  ]);
+  let whalePct: number | null = null, lpPct: number | null = null, holders7dPct: number | null = null;
+  if (top.status === "fulfilled") {
+    const list: any[] = top.value.data?.attributes?.holders ?? [];
+    const isPool = (h: any) => h.label === "LP" || poolAddrs.includes(h.address);
+    lpPct = list.filter(isPool).reduce((a, h) => a + Number(h.percentage ?? 0), 0);
+    const w = list.find(h => !isPool(h));
+    whalePct = w ? Number(w.percentage ?? 0) : null;
+  }
+  if (chart.status === "fulfilled") {
+    const pts: [string, number][] = chart.value.data?.attributes?.token_holders_list ?? [];
+    // growth from a near empty base (a coin days old) says nothing, so only report it from 100 holders up
+    if (pts.length > 1 && pts[0][1] >= 100) holders7dPct = (pts[pts.length - 1][1] / pts[0][1] - 1) * 100;
+  }
+  return { whalePct, lpPct, holders7dPct };
 }
 
 // Hourly closes, oldest first. Up to `hours` back (CoinGecko caps 1000 per call).
@@ -75,6 +106,24 @@ export function ewmaVol(returns: number[], halfLifeHours = 72): number {
   let v = 0, w = 0, k = 1;
   for (let i = returns.length - 1; i >= 0; i--) { v += k * returns[i] * returns[i]; w += k; k *= lambda; }
   return Math.sqrt((v / w) * HOURS_PER_YEAR);
+}
+
+// Vol measured on overlapping 24 hour moves instead of single hours. Young coins pump and fade inside
+// a day, so hourly vol scaled up by the square root of time overstates how far they travel in a week.
+// Falls back to hourly when there are too few days to measure.
+export function dailyVol(returns: number[], halfLifeHours = 72): number {
+  if (returns.length < 24 + 24) return ewmaVol(returns, halfLifeHours);
+  const d: number[] = [];
+  let sum = 0;
+  for (let i = 0; i < returns.length; i++) {
+    sum += returns[i];
+    if (i >= 24) sum -= returns[i - 24];
+    if (i >= 23) d.push(sum);
+  }
+  const lambda = Math.pow(0.5, 1 / halfLifeHours);
+  let v = 0, w = 0, k = 1;
+  for (let i = d.length - 1; i >= 0; i--) { v += k * d[i] * d[i]; w += k; k *= lambda; }
+  return Math.sqrt((v / w) * 365);
 }
 
 function normCdf(x: number): number {
@@ -163,29 +212,59 @@ export type Market = {
   token: string; pool: Pool; safety: Safety; spotUsd: number; spotSol: number; volAnnual: number;
   hoursOfData: number; returns: number[]; biggestHourUp: number; biggestHourDown: number; change30d: number;
   maxTokensTradable: number; warnings: string[]; closes: { t: number; c: number }[];
+  liquidityAllUsd: number; poolCount: number; holders: Holders; sources: string[];
 };
 
 export async function market(token: string): Promise<Market> {
-  const [pool, sec, sol] = await Promise.all([topPool(token), safety(token), solUsd()]);
-  const series = await hourlyCloses(pool.address, token, 720);
+  const [all, sec, sol] = await Promise.all([pools(token), safety(token), solUsd()]);
+  const pool = all[0];
+  const [series, hold] = await Promise.all([
+    hourlyCloses(pool.address, token, 720),
+    holders(token, all.map(p => p.address)).catch(() => ({ whalePct: null, lpPct: null, holders7dPct: null })),
+  ]);
+  // A buyer exiting through an aggregator reaches every pool, so depth is the sum of them.
+  const liquidityAllUsd = all.reduce((a, p) => a + p.liquidityUsd, 0);
   if (series.length < 2) throw new Error("not enough price history on CoinGecko");
   const closes = series.map(s => s.c);
-  const rets = logReturns(closes);
+  // If the history starts inside our 30 day window the coin is young and its first hours are the launch.
+  // Launch candles (thousands of percent in an hour) never repeat, and replaying them would price every
+  // option near spot, so the first 12 hours are left out of the vol and the replay.
+  const young = series.length < 700;
+  const raw = logReturns(young ? closes.slice(12) : closes);
+  // One candle counts at most as a doubling or a halving. A single 8x hour would otherwise carry
+  // the whole EWMA and every quote would sit near spot; the replay still keeps every other jump.
+  const CAP = Math.LN2;
+  const rets = raw.map(r => Math.max(-CAP, Math.min(CAP, r)));
+  const last6 = closes.length > 6 ? closes[closes.length - 1] / closes[closes.length - 7] - 1 : 0;
   const spot = closes[closes.length - 1];
   const warnings: string[] = [];
+  if (Math.abs(last6) > 0.5) warnings.push(`Moved ${last6 > 0 ? "+" : ""}${Math.round(last6 * 100)}% in the last 6 hours. Quotes will swing until it settles.`);
+  if (young) warnings.push("Launch hours are left out of the price: the first 12 hours of a coin never repeat.");
   if (series.length < 24 * 7) warnings.push(`Only ${Math.round(series.length / 24)} days of history, so this price is a rough guess.`);
   if (pool.liquidityUsd < 20000) warnings.push(`Thin pool ($${Math.round(pool.liquidityUsd).toLocaleString()}). Coins received on exercise may be hard to sell.`);
   if (sec.freezeAuthority) warnings.push("Freeze authority is live. The issuer could freeze the vault holding these coins.");
   if (sec.mintAuthority) warnings.push("Mint authority is live. The issuer can print more of this coin.");
   if (sec.honeypot === "yes") warnings.push("Flagged as a honeypot: coins may not be sellable at all.");
+  if (hold.whalePct != null && hold.whalePct >= 15) warnings.push(`One wallet outside the pools holds ${hold.whalePct.toFixed(1)}% of supply. If it sells, the price can gap through a strike.`);
   // Constant product, token side holds half the reserve: tokens tradable for <=10% price impact either way.
-  const tokenReserve = (pool.liquidityUsd / 2) / spot;
+  const tokenReserve = (liquidityAllUsd / 2) / spot;
   return {
-    token, pool, safety: sec, spotUsd: spot, spotSol: spot / sol, volAnnual: ewmaVol(rets), hoursOfData: series.length,
-    returns: rets, biggestHourUp: Math.exp(Math.max(0, ...rets)) - 1, biggestHourDown: Math.exp(Math.min(0, ...rets)) - 1,
+    token, pool, safety: sec, spotUsd: spot, spotSol: spot / sol, volAnnual: dailyVol(rets), hoursOfData: series.length,
+    returns: rets, biggestHourUp: Math.exp(Math.max(0, ...raw)) - 1, biggestHourDown: Math.exp(Math.min(0, ...raw)) - 1,
     change30d: closes[closes.length - 1] / closes[0] - 1, maxTokensTradable: tokenReserve * (1 / 0.9 - 1), warnings, closes: series,
+    liquidityAllUsd, poolCount: all.length, holders: hold, sources: SOURCES,
   };
 }
+
+// The CoinGecko endpoints behind every quote, shown on the coin page.
+export const SOURCES = [
+  "onchain/networks/solana/tokens/{mint}/pools",
+  "onchain/networks/solana/pools/{pool}/ohlcv/hour",
+  "onchain/networks/solana/tokens/{mint}/info",
+  "onchain/networks/solana/tokens/{mint}/top_holders",
+  "onchain/networks/solana/tokens/{mint}/holders_chart",
+  "simple/price",
+];
 
 export type Quote = {
   kind: Kind; strikeMult: number; days: number; strikeUsd: number;

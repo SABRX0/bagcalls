@@ -46,10 +46,10 @@ A put is fully backed by its SOL, so a seller can never owe more than they locke
 
 The quote engine (`pricing/engine.ts`) prices every call and put from the token's own history.
 
-1. Find the token's deepest pool on CoinGecko.
-2. Pull 30 days of hourly OHLCV. Hours with no trades are filled forward so quiet hours count as zero return.
+1. Find every pool for the token on CoinGecko, drop spoofed ones (millions in reserve, no volume), and take the deepest for history.
+2. Pull 30 days of hourly OHLCV. Hours with no trades are filled forward so quiet hours count as zero return. For a coin younger than 30 days, the first 12 hours are left out: launch candles never repeat. No single hour counts for more than a doubling or a halving.
 3. Compute two fair values:
-   * Black Scholes on EWMA volatility with a three day half life, because young coins change character fast.
+   * Black Scholes on EWMA volatility of 24 hour moves, with a three day half life. Young coins pump and fade inside a day, so hourly volatility scaled up by time overstates how far they travel in a week.
    * A block bootstrap of the token's real hourly returns in 24 hour blocks, 20,000 paths. This keeps the fat tails and the pump and dump shape that a normal distribution misses. Paths are rescaled so expected price equals spot.
 4. Fair value is the higher of the two. Puts use put call parity on the Black Scholes side and their own payoff on the bootstrap side. The quote adds 15 percent for the seller.
 
@@ -77,6 +77,8 @@ Liquidity never threatens the system, because every call is fully backed. It mat
 | The buyer forgets to exercise an in the money call | The portfolio screen counts down to expiry and shows the exercise value in SOL. Optional Telegram alert one hour before expiry. |
 | A put seller ends up owning a coin that went to zero | That is the bet they sold: the most they can lose is the SOL they locked, minus the premium they kept. The app shows this in plain words before they sign. |
 | A buyer wants out before expiry | The buyer can transfer the call to another wallet, so a call can be resold. |
+| One wallet holds a big slice of supply and dumps through a put strike, or a call buyer's exit | CoinGecko's top holders list gives the largest wallet that is not a pool. Over 15 percent of supply, the coin page warns before anyone writes or buys. |
+| A coin just went up 8x in an hour and every quote swings | Single hours are capped at a doubling or halving in the model, and the page warns when the coin moved more than 50 percent in six hours. |
 | Pricing data is missing or too short | Under seven days of history the quote is labelled a guess. With no CoinGecko pool the coin cannot be quoted. |
 
 ## Fees
@@ -110,9 +112,19 @@ Anchor program `bag_calls`.
 
 Writing several lots of the same position is several `write_call` instructions in one transaction, so buyers can take a slice.
 
+## Finding coins
+
+CoinGecko picks the coins, not us.
+
+* **Trending now** comes from `trending_pools`, minus pools under three days old, which have no history to price from.
+* **Young coins** comes from `megafilter`: Solana pools 3 to 60 days old, $20k+ liquidity, passing CoinGecko's GT score and honeypot checks.
+* **Search** uses `search/pools`; a pasted mint opens its page directly.
+
+Both boards are ranked by what a call writer earns this week at the suggested strike. Every coin on them can be priced. To trade one on devnet, a user presses Add: the server mints a devnet twin, sends them $500 of it, and the auto pricer starts covering its listings. A coin needs three days of history and $10k of liquidity to be added.
+
 ## Screens
 
-1. **Markets.** Every supported coin with its price, 30 day volatility, the suggested call and put strike with the weekly yield a seller earns at each, and open listings.
+1. **Markets.** Three boards (demo coins, trending now, young coins) and search. Each row shows price, 30 day volatility, the suggested call and put strike with the weekly yield a seller earns at each, and open listings.
 2. **Coin.** 30 day chart, a strike ladder with premium and chance of profit for each strike, the order book of listings marked cheap, fair or rich against fair value, and the write form.
 3. **Write.** Amount, lots, strike, expiry, premium (prefilled from the quote), auto pricing switch with floor. Shows the SOL earned now and the worst case in plain words.
 4. **Portfolio.** Options I sold and options I hold, with live value, exercise value after slippage, countdowns and the right button for each state.
@@ -125,11 +137,11 @@ Real long tail coins only exist on mainnet. On devnet the app mints stand in tok
 ## Demo, three minutes
 
 1. The problem in one screen: options exist for a handful of coins, not 51 million.
-2. Pick BRUH, four weeks old. The engine prices a 7 day 2x call at about 25 percent of spot and shows why: a +46 percent hour last week.
+2. Open Trending now. CoinGecko's live list, priced in seconds. Pick a young coin near the top and show why its call is rich: the best hour, the worst hour, the largest wallet. Press Add; it is tradable on devnet.
 3. Seller writes three lots with auto pricing on. SOL lands in their wallet the moment a buyer takes one.
 4. Buyer view: the call is in the money, exercise value shown after slippage, one tap to exercise, tokens arrive.
 5. Flip to puts: a bag holder buys a 0.5x floor on the same coin, priced from the same history.
-6. The point: no oracle, no liquidation, fully backed, works for any coin CoinGecko tracks.
+6. The point: no oracle, no liquidation, fully backed, works for any coin CoinGecko tracks. Scroll to "Where these numbers come from".
 
 ## Plan to 15 December
 

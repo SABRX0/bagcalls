@@ -45,7 +45,8 @@ export function CoinPage({ token }: { token: string }) {
   if (mk.error) return <p className="err page">Couldn't load this coin: {mk.error}</p>;
   if (!m) return <p className="page loading">Reading {token.slice(0, 6)}… from CoinGecko</p>;
 
-  const reserve = tokenReserve(m.pool.liquidityUsd, m.spotUsd);
+  const reserve = tokenReserve(m.liquidityAllUsd ?? m.pool.liquidityUsd, m.spotUsd);
+  const h = m.holders;
   const strikeLines = rung ? [{ price: rung.strikeUsd, tone: kind, label: `${kind} strike ${rung.strikeMult}x` }] : [];
 
   return (
@@ -64,12 +65,14 @@ export function CoinPage({ token }: { token: string }) {
 
       <div className="facts">
         <div><span>Volatility</span><VolBar vol={m.volAnnual} /></div>
-        <div><span>Pool</span><b>{fmtUsd(m.pool.liquidityUsd)}</b></div>
+        <div><span>Liquidity, {m.poolCount} pool{m.poolCount === 1 ? "" : "s"}</span><b>{fmtUsd(m.liquidityAllUsd)}</b></div>
         <div><span>24h volume</span><b>{fmtUsd(m.pool.volume24hUsd)}</b></div>
         <div><span>Best hour</span><b className="up">{fmtChange(m.biggestHourUp)}</b></div>
         <div><span>Worst hour</span><b className="down">{fmtChange(m.biggestHourDown)}</b></div>
         <div><span>Holders</span><b>{m.safety.holders?.toLocaleString() ?? "n/a"}</b></div>
         <div><span>Top 10 hold</span><b>{m.safety.top10Pct != null ? fmtPct(m.safety.top10Pct) : "n/a"}</b></div>
+        <div><span>Largest wallet, not a pool</span><b className={h?.whalePct != null && h.whalePct >= 15 ? "down" : ""}>{h?.whalePct != null ? fmtPct(h.whalePct, 1) : "n/a"}</b></div>
+        <div><span>Holders, last 7 days</span><b className={h?.holders7dPct == null ? "" : h.holders7dPct >= 0 ? "up" : "down"}>{h?.holders7dPct != null ? fmtChange(h.holders7dPct / 100) : "n/a"}</b></div>
         <div><span>Mint / freeze</span><b className={m.safety.mintAuthority || m.safety.freezeAuthority ? "down" : "up"}>{m.safety.mintAuthority ? "mint live" : "renounced"} / {m.safety.freezeAuthority ? "freeze live" : "none"}</b></div>
       </div>
       <Warnings list={m.warnings} />
@@ -99,16 +102,56 @@ export function CoinPage({ token }: { token: string }) {
               {" "}Fair value is the higher of Black Scholes on recent volatility and 20,000 replays of this coin's own hourly moves.
             </p>
           </div>
+
+          <div className="panel sources">
+            <h3>Where these numbers come from</h3>
+            <p className="fine">Every figure on this page is built from CoinGecko's onchain API, fetched for this exact mint and refreshed every two minutes.</p>
+            <ul>
+              <li><code>tokens/&#123;mint&#125;/pools</code><span>every pool, deepest one picked for history, all of them summed for exit depth</span></li>
+              <li><code>pools/&#123;pool&#125;/ohlcv/hour</code><span>{m.hoursOfData} hourly candles feeding the volatility and the replay</span></li>
+              <li><code>tokens/&#123;mint&#125;/info</code><span>mint and freeze authority, honeypot flag, holder count, GT score</span></li>
+              <li><code>tokens/&#123;mint&#125;/top_holders</code><span>the largest wallet that isn't a pool, the one that can gap a strike</span></li>
+              <li><code>tokens/&#123;mint&#125;/holders_chart</code><span>whether the holder base is growing or leaving</span></li>
+              <li><code>simple/price</code><span>SOL in dollars, since strikes and premiums settle in SOL</span></li>
+            </ul>
+          </div>
         </div>
 
         <div className="right">
           {mint
             ? <WriteTicket kind={kind} days={days} rung={rung} mint={mint} symbol={m.safety.symbol} spotSol={m.spotSol} spotUsd={m.spotUsd} reserve={reserve} decimals={coin?.decimals ?? DECIMALS_DEFAULT} onDone={book.reload} />
-            : <div className="ticket"><p>This coin has no devnet stand in yet, so it can be priced but not traded in the demo.</p></div>}
+            : <StandinTicket token={token} symbol={m.safety.symbol} onDone={mk.reload} />}
           <Book rows={book.data ?? []} token={token} symbol={m.safety.symbol} spotSol={m.spotSol} reserve={reserve} decimals={coin?.decimals ?? DECIMALS_DEFAULT} onDone={book.reload} />
         </div>
       </div>
     </section>
+  );
+}
+
+// A coin found through search or the live lists has no devnet twin yet. One tap mints one,
+// tracked to the real coin's CoinGecko price, and sends this wallet $500 of it.
+function StandinTicket({ token, symbol, onDone }: { token: string; symbol: string; onDone: () => void }) {
+  const wallet = useConnectedWallet(client);
+  const me = wallet?.account.address;
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  async function make() {
+    if (!me) return;
+    setBusy(true); setErr("");
+    try { await api.standin(me, token); onDone(); }
+    catch (e: any) { setErr(e?.message ?? String(e)); }
+    setBusy(false);
+  }
+  return (
+    <div className="ticket standin">
+      <div className="stub"><span>DEVNET</span><b>ADD</b><span>{symbol}</span></div>
+      <div className="ticket-body">
+        <p>{symbol} is priced live, but it only exists on mainnet. Add it to the demo and we mint a devnet twin that carries its real CoinGecko price, then send you $500 of it to write options with.</p>
+        <p className="fine">Needs three days of history and $10k of liquidity.</p>
+        <button className="go call" disabled={!me || busy} onClick={make}>{!me ? "Connect a wallet" : busy ? "Minting on devnet…" : `Add ${symbol} and send me some`}</button>
+        {err && <p className="err">{err}</p>}
+      </div>
+    </div>
   );
 }
 

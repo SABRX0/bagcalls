@@ -10,13 +10,18 @@ export type CoinRow = {
   symbol: string; name: string; mainnet: string; devnet: string | null; kind: string; decimals?: number;
   image?: string | null; spotUsd?: number; spotSol?: number; volAnnual?: number; change30d?: number; liquidityUsd?: number;
   warnings?: string[]; call?: { strike: number; premiumPct: number; pItm: number }; put?: { strike: number; premiumPct: number; pItm: number };
+  whalePct?: number | null; holders7dPct?: number | null; hoursOfData?: number;
   error?: string;
 };
+
+export type SearchHit = { mint: string; symbol: string; name: string; image: string | null; liquidityUsd: number; volume24hUsd: number; poolCreatedAt: string; dex: string; devnet: string | null };
 
 export type Market = {
   token: string; spotUsd: number; spotSol: number; volAnnual: number; hoursOfData: number;
   biggestHourUp: number; biggestHourDown: number; change30d: number; maxTokensTradable: number; warnings: string[];
   closes: { t: number; c: number }[];
+  liquidityAllUsd: number; poolCount: number; sources: string[];
+  holders: { whalePct: number | null; lpPct: number | null; holders7dPct: number | null };
   pool: { address: string; name: string; dex: string; liquidityUsd: number; volume24hUsd: number; createdAt: string };
   safety: { name: string; symbol: string; image: string | null; mintAuthority: boolean; freezeAuthority: boolean; honeypot: string; holders: number | null; top10Pct: number | null; gtScore: number | null; categories: string[] };
 };
@@ -31,18 +36,23 @@ async function get<T>(path: string): Promise<T> {
   return j as T;
 }
 
+async function post<T>(path: string, body: unknown): Promise<T> {
+  const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json();
+  if (!r.ok || j?.error) throw new Error(j?.error ?? `HTTP ${r.status}`);
+  return j as T;
+}
+
 export const api = {
   coins: () => get<CoinRow[]>("/api/coins"),
+  discover: (list: "trending" | "young") => get<CoinRow[]>(`/api/discover?list=${list}`),
+  search: (q: string) => get<SearchHit[]>(`/api/search?q=${encodeURIComponent(q)}`),
+  standin: (owner: string, mint: string) => post<{ devnet: string; minted: number; symbol: string }>("/api/standin", { owner, mint }),
   market: (token: string) => get<{ coin: CoinRow | null; market: Market }>(`/api/market?token=${token}`),
   ladder: (token: string, kind: Kind, days: number) => get<Ladder>(`/api/ladder?token=${token}&kind=${kind}&days=${days}`),
   quote: (token: string, kind: Kind, strike: number, days: number) =>
     get<{ quote: Rung; spotUsd: number; spotSol: number; warnings: string[]; maxTokensTradable: number }>(`/api/quote?token=${token}&kind=${kind}&strike=${strike}&days=${days}`),
-  faucet: async (owner: string) => {
-    const r = await fetch("/api/faucet", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ owner }) });
-    const j = await r.json();
-    if (!r.ok || j?.error) throw new Error(j?.error ?? `HTTP ${r.status}`);
-    return j as { signature: string; minted: { symbol: string; amount: number }[]; sol?: number };
-  },
+  faucet: (owner: string) => post<{ signature: string; minted: { symbol: string; amount: number }[]; sol?: number }>("/api/faucet", { owner }),
 };
 
 export type OptRow = Opt & { address: Address; kindName: Kind; listed: boolean };

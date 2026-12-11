@@ -7,3 +7,5 @@ test-ledger/
 keys/
 .surfpool/
 app/dist/
+server/standins.json
+.gstack/

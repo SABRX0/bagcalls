@@ -1,12 +1,12 @@
 // Devnet operations: the faucet and the auto pricer. Both sign with keys/ops.json,
 // a devnet-only key that is the stand-in mints' authority and every auto-priced listing's pricer.
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, writeFileSync } from "node:fs";
 import {
-  createClient, createKeyPairSignerFromBytes, lamports, sequentialInstructionPlan, singleInstructionPlan, type Address, type KeyPairSigner,
+  createClient, createKeyPairSignerFromBytes, generateKeyPairSigner, lamports, sequentialInstructionPlan, singleInstructionPlan, type Address, type KeyPairSigner,
 } from "@solana/kit";
 import { pollingRpc as solanaRpc } from "../shared/pollingRpc";
 import { signer } from "@solana/kit-plugin-signer";
-import { getMintToATAInstructionPlan } from "@solana-program/token";
+import { getCreateMintInstructionPlan, getMintToATAInstructionPlan } from "@solana-program/token";
 import { getTransferSolInstruction } from "@solana-program/system";
 import { getOptDecoder, getOptSize, OptKind, OptState, PROGRAM_ID, updatePremiumIx, type Opt } from "../clients/sdk";
 import { market, price, type Market } from "../pricing/engine";
@@ -32,7 +32,7 @@ export async function ops() {
   return opsClient;
 }
 
-type Coin = { symbol: string; mainnet: string; devnet: string | null; decimals?: number };
+export type Coin = { symbol: string; name?: string; kind?: string; mainnet: string; devnet: string | null; decimals?: number };
 
 // ---------- faucet ----------
 
@@ -71,6 +71,52 @@ export async function faucet(owner: Address, coins: Coin[], marketOf: (t: string
   walk(result);
   const last_ = { context: { signature: sigs[sigs.length - 1] } };
   return { signature: last_?.context?.signature ?? "", minted, sol };
+}
+
+// ---------- stand ins on demand ----------
+
+// Any coin CoinGecko can price gets a devnet twin on first use: a fresh mint whose authority is
+// the ops key, then $500 of it to the wallet that asked. Creation is throttled and capped so
+// a stranger can't drain the ops wallet.
+const STANDINS_PATH = new URL("./standins.json", import.meta.url).pathname;
+export function loadStandins(): Coin[] {
+  try { return JSON.parse(readFileSync(STANDINS_PATH, "utf8")); } catch { return []; }
+}
+const MAX_STANDINS = 60;
+let lastCreate = 0;
+const lastCoinDrip = new Map<string, number>();
+
+export async function standin(owner: Address, mainnet: string, all: Coin[], meta: { symbol: string; name: string; kind: string }, m: Market) {
+  const c = await ops();
+  if (!c) throw new Error("Stand ins are not set up on this server (no keys/ops.json).");
+  let coin = all.find(x => x.mainnet === mainnet && x.devnet);
+  const key = owner + mainnet;
+  if (Date.now() - (lastCoinDrip.get(key) ?? 0) < 10 * 60_000) throw new Error("One drip of each coin per wallet every 10 minutes.");
+
+  const plans = [];
+  let fresh: KeyPairSigner | null = null;
+  if (!coin) {
+    if (all.filter(x => x.kind?.startsWith("added")).length >= MAX_STANDINS) throw new Error("The demo has reached its limit of added coins.");
+    if (Date.now() - lastCreate < 15_000) throw new Error("Someone just added a coin. Try again in a few seconds.");
+    if ((await c.rpc.getBalance(c.payer.address).send()).value < 100_000_000n) throw new Error("The demo wallet is low on devnet SOL.");
+    lastCreate = Date.now();
+    fresh = await generateKeyPairSigner();
+    plans.push(await getCreateMintInstructionPlan(c, { payer: c.payer, newMint: fresh, decimals: 6, mintAuthority: c.payer.address }));
+    coin = { symbol: meta.symbol, name: meta.name, kind: meta.kind, mainnet, devnet: fresh.address, decimals: 6 };
+  }
+  const dec = coin.decimals ?? 6;
+  const tokens = Math.round(USD_PER_COIN / m.spotUsd);
+  plans.push(getMintToATAInstructionPlan({
+    payer: c.payer, ata: await ataOf(owner, coin.devnet as Address), owner, mint: coin.devnet as Address,
+    mintAuthority: c.payer, amount: BigInt(tokens) * 10n ** BigInt(dec), decimals: dec,
+  }));
+  await c.sendTransactions(sequentialInstructionPlan(plans));
+  lastCoinDrip.set(key, Date.now());
+  if (fresh) {
+    all.push(coin);
+    writeFileSync(STANDINS_PATH, JSON.stringify(all.filter(x => x.kind?.startsWith("added")), null, 2) + "\n");
+  }
+  return { coin, minted: tokens };
 }
 
 async function ataOf(owner: Address, mint: Address) {

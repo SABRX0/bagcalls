@@ -2,7 +2,8 @@
 // Run: CG_KEY=$(security find-generic-password -a "$USER" -s coingecko -w) bun run server/server.ts
 import { market, ladder, price, type Kind, type Market } from "../pricing/engine";
 import demo from "./demo-coins.json";
-import { faucet, ops, startPricer } from "./devnet";
+import { faucet, loadStandins, ops, standin, startPricer, type Coin } from "./devnet";
+import { list, search, type Candidate, type ListName } from "./discover";
 import { isAddress, type Address } from "@solana/kit";
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -26,9 +27,48 @@ function publicMarket(m: Market) {
   return rest;
 }
 
-type DemoCoin = { symbol: string; name: string; mainnet: string; kind: string; devnet: string | null; decimals?: number };
-const coins = demo as DemoCoin[];
+// Curated demo coins, then every coin a visitor added. The pricer watches both.
+const demoCoins = demo as Coin[];
+const coins: Coin[] = [...demoCoins, ...loadStandins()];
 const byAny = (t: string) => coins.find(c => c.mainnet === t || c.devnet === t);
+
+// One board row: price, vol, and what a writer earns at the suggested strike this week
+async function row(c: Coin & { image?: string | null }) {
+  try {
+    const m = await getMarket(c.mainnet);
+    const calls = ladder(m, "call", 7), puts = ladder(m, "put", 7);
+    const sc = calls.rungs.find(r => r.strikeMult === calls.suggested)!;
+    const sp = puts.rungs.find(r => r.strikeMult === puts.suggested)!;
+    return { ...c, image: m.safety.image ?? c.image ?? null, spotUsd: m.spotUsd, spotSol: m.spotSol, volAnnual: m.volAnnual,
+      change30d: m.change30d, liquidityUsd: m.liquidityAllUsd, warnings: m.warnings, whalePct: m.holders.whalePct,
+      holders7dPct: m.holders.holders7dPct, hoursOfData: m.hoursOfData,
+      call: { strike: calls.suggested, premiumPct: sc.premiumPct, pItm: sc.pItm },
+      put: { strike: puts.suggested, premiumPct: sp.premiumPct, pItm: sp.pItm } };
+  } catch (e: any) {
+    return { ...c, error: e?.message ?? String(e) };
+  }
+}
+
+function ageLabel(iso: string) {
+  const d = Math.floor((Date.now() - Date.parse(iso)) / 86400_000);
+  return d < 1 ? "pool under a day old" : d === 1 ? "pool 1 day old" : `pool ${d} days old`;
+}
+const asCoin = (c: Candidate): Coin & { image: string | null } => {
+  const known = byAny(c.mint);
+  return { symbol: c.symbol, name: c.name, mainnet: c.mint, devnet: known?.devnet ?? null, decimals: known?.decimals,
+    kind: `${ageLabel(c.poolCreatedAt)} · ${c.dex}`, image: c.image };
+};
+
+// Discovery lists cost one CoinGecko call plus a market per coin: cache five minutes.
+const lists = new Map<string, { at: number; p: Promise<unknown> }>();
+function cached<T>(key: string, ms: number, f: () => Promise<T>): Promise<T> {
+  const hit = lists.get(key);
+  if (hit && Date.now() - hit.at < ms) return hit.p as Promise<T>;
+  const p = f();
+  lists.set(key, { at: Date.now(), p });
+  p.catch(() => lists.delete(key));
+  return p;
+}
 
 // The app works with devnet stand-in mints; prices always come from the mainnet token.
 function mainnetOf(t: string) { return byAny(t)?.mainnet ?? t; }
@@ -54,23 +94,39 @@ async function api(url: URL, req: Request): Promise<Response> {
     return json(await faucet(owner as Address, coins, getMarket));
   }
 
-  if (url.pathname === "/api/coins") {
-    // one row per demo coin: price, vol, and what a writer earns at the suggested strike this week
-    const rows = await Promise.all(coins.map(async c => {
-      try {
-        const m = await getMarket(c.mainnet);
-        const calls = ladder(m, "call", 7), puts = ladder(m, "put", 7);
-        const sc = calls.rungs.find(r => r.strikeMult === calls.suggested)!;
-        const sp = puts.rungs.find(r => r.strikeMult === puts.suggested)!;
-        return { ...c, image: m.safety.image, spotUsd: m.spotUsd, spotSol: m.spotSol, volAnnual: m.volAnnual,
-          change30d: m.change30d, liquidityUsd: m.pool.liquidityUsd, warnings: m.warnings,
-          call: { strike: calls.suggested, premiumPct: sc.premiumPct, pItm: sc.pItm },
-          put: { strike: puts.suggested, premiumPct: sp.premiumPct, pItm: sp.pItm } };
-      } catch (e: any) {
-        return { ...c, error: e?.message ?? String(e) };
-      }
-    }));
+  if (url.pathname === "/api/coins") return json(await Promise.all(demoCoins.map(row)));
+
+  if (url.pathname === "/api/discover") {
+    const name: ListName = url.searchParams.get("list") === "young" ? "young" : "trending";
+    const rows = await cached(`list:${name}`, 300_000, async () => {
+      const cands = await list(name);
+      const out = await Promise.all(cands.map(c => row(asCoin(c))));
+      // best weekly income for a call writer first; coins that could not be priced last
+      return out.sort((a: any, b: any) => (b.call?.premiumPct ?? -1) - (a.call?.premiumPct ?? -1));
+    });
     return json(rows);
+  }
+
+  if (url.pathname === "/api/search") {
+    const q = (url.searchParams.get("q") ?? "").trim().slice(0, 64);
+    if (q.length < 2) return json([]);
+    const hits = await cached(`search:${q.toLowerCase()}`, 300_000, () => search(q));
+    return json(hits.map(c => ({ ...c, devnet: byAny(c.mint)?.devnet ?? null })));
+  }
+
+  if (url.pathname === "/api/standin" && req.method === "POST") {
+    const body = await req.json().catch(() => ({}));
+    const owner = String(body?.owner ?? ""), mint = String(body?.mint ?? "");
+    if (!isAddress(owner)) return json({ error: "bad wallet address" }, 400);
+    if (!BASE58.test(mint)) return json({ error: "bad token address" }, 400);
+    const main = mainnetOf(mint);
+    const m = await getMarket(main);
+    if (m.hoursOfData < 72) return json({ error: "Under three days of price history, too little to price an option." }, 400);
+    if (m.liquidityAllUsd < 10_000) return json({ error: "Under $10k of pool liquidity, too thin to exercise into." }, 400);
+    if (m.safety.honeypot === "yes") return json({ error: "CoinGecko flags this coin as a honeypot." }, 400);
+    const r = await standin(owner as Address, main, coins,
+      { symbol: m.safety.symbol, name: m.safety.name, kind: `added · ${m.pool.dex}` }, m);
+    return json({ devnet: r.coin.devnet, minted: r.minted, symbol: r.coin.symbol });
   }
 
   const token = url.searchParams.get("token") ?? "";

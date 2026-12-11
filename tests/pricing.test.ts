@@ -1,7 +1,7 @@
 // Pricing maths, checked against known values and identities.
 import { describe, expect, test } from "bun:test";
 process.env.CG_KEY ??= "unused";
-const { bsCall, bsPut, bootstrapEnds, payoffFromEnds, ewmaVol } = await import("../pricing/engine");
+const { bsCall, bsPut, bootstrapEnds, payoffFromEnds, ewmaVol, dailyVol } = await import("../pricing/engine");
 
 describe("Black-Scholes", () => {
   test("at the money call is about 0.4 x vol x sqrt(t)", () => {
@@ -38,4 +38,17 @@ describe("bootstrap", () => {
     expect(ewmaVol(new Array(200).fill(0))).toBe(0);
     expect(ewmaVol(rets.map(x => x * 2))).toBeCloseTo(ewmaVol(rets) * 2, 6);
   });
+});
+
+test("24 hour vol ignores moves that reverse inside the day", () => {
+  // +20% then back, every hour: wild hourly vol, but the coin goes nowhere over a day
+  const chop = Array.from({ length: 480 }, (_, i) => (i % 2 ? -1 : 1) * Math.log(1.2));
+  expect(ewmaVol(chop)).toBeGreaterThan(10);
+  expect(dailyVol(chop)).toBeLessThan(0.5);
+  // a steady random walk measures about the same either way
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) - 0.5;
+  const walk = Array.from({ length: 720 }, () => rnd() * 0.05);
+  expect(dailyVol(walk) / ewmaVol(walk)).toBeGreaterThan(0.6);
+  expect(dailyVol(walk) / ewmaVol(walk)).toBeLessThan(1.6);
 });
