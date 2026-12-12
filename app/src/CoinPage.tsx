@@ -203,6 +203,7 @@ function WriteTicket(p: { kind: Kind; days: number; rung: Rung | null; mint: str
       bal.reload();
     } catch (e: any) { setDrip({ busy: false, msg: e?.message ?? String(e) }); }
   }, [me, p.mint, p.symbol, bal]);
+  useEffect(() => setDrip({ busy: false, msg: "" }), [me, p.mint]);
   const showDrip = !!me && p.kind === "call" && bal.data != null && (bal.data === 0 || lacking);
 
   async function write() {

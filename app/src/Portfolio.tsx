@@ -76,12 +76,16 @@ function Held({ o, coin, reload }: { o: OptRow; coin?: CoinRow; reload: () => vo
         <span>{fmtTokens(h.tokens)} {h.sym} for {fmtSol(h.strikeSol)} · {live ? `${timeLeft(o.expiry)} left` : "expired"}</span>
         <span className="muted">
           {o.kindName === "call" ? "You pay the strike and receive the coins." : "You hand over the coins and receive the strike."}
-          {" "}Worth now: <b className={v.atLast > 0 ? "up" : "muted"}>{fmtSol(v.atLast)}</b> at last price,{" "}
-          <b className={worth ? "up" : "muted"}>{fmtSol(v.afterSlippage)}</b> after pool slippage.
+          {v.atLast > 0
+            ? <>{" "}Worth now: <b className="up">{fmtSol(v.atLast)}</b> at last price,{" "}
+                <b className={worth ? "up" : "muted"}>{fmtSol(v.afterSlippage)}</b> after pool slippage.</>
+            : <>{" "}Out of the money for now: the coins are worth {fmtSol(-v.atLast)} less than the strike.</>}
         </span>
       </div>
       <div className="slip-r">
-        <button className={`go ${o.kindName}`} disabled={!live} onClick={exercise}>{worth ? "Exercise" : "Exercise anyway"}</button>
+        {worth
+          ? <button className={`go ${o.kindName}`} disabled={!live} onClick={exercise}>Exercise</button>
+          : <button className="mini" disabled={!live} onClick={exercise}>exercise anyway</button>}
         <button className="mini" disabled={!live} onClick={transfer}>transfer</button>
       </div>
       <a className="addr-link" href={explorerAddr(o.address)} target="_blank" rel="noreferrer">↗</a>

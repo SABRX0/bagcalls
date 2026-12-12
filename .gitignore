@@ -9,3 +9,4 @@ keys/
 app/dist/
 server/standins.json
 .gstack/
+demo/

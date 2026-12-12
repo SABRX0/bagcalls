@@ -4,6 +4,12 @@ Options on any Solana token. Lock coins you hold and sell calls on them, or lock
 
 Built for Long Tail, the CoinGecko API x Superteam hackathon, December 2026. The full design, including every risk and its answer, is in [DESIGN.md](DESIGN.md).
 
+![Long tail board: $1M to $10M coins, where a week of upside sells for 5 to 30 percent](docs/long-tail.png)
+
+![Large caps board: the same model prices PUMP, JUP and BONK at 1 to 2 percent a week](docs/large-caps.png)
+
+![Coin page: facts and warnings from CoinGecko holder and pool data, the strike ladder, the write ticket and the order book](docs/coin-page.png)
+
 ## Why the long tail has no options
 
 Two things block them. Nobody publishes a volatility for a four week old pump.fun coin, so nobody can price an option on it. And a cash settled option needs a price at expiry, which on a thin pool can be pushed for a few thousand dollars.
