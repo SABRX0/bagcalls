@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Address } from "@solana/kit";
 import { useConnectedWallet } from "@solana/kit-plugin-wallet/react";
 import * as sdk from "../../clients/sdk";
@@ -192,6 +192,18 @@ function WriteTicket(p: { kind: Kind; days: number; rung: Rung | null; mint: str
   const expiryDate = new Date(Date.now() + p.days * 86400_000);
   const tooBig = tokens > p.reserve / 9;
   const lacking = p.kind === "call" && bal.data != null && tokens > bal.data;
+  // Testing a call needs the coin. One tap mints $500 of this devnet twin (plus fee SOL if the wallet is empty).
+  const [drip, setDrip] = useState<{ busy: boolean; msg: string }>({ busy: false, msg: "" });
+  const getSome = useCallback(async () => {
+    if (!me) return;
+    setDrip({ busy: true, msg: "" });
+    try {
+      const r = await api.standin(me, p.mint);
+      setDrip({ busy: false, msg: `Sent ${fmtTokens(r.minted)} ${p.symbol}${r.sol ? ` and ${r.sol} SOL for fees` : ""}.` });
+      bal.reload();
+    } catch (e: any) { setDrip({ busy: false, msg: e?.message ?? String(e) }); }
+  }, [me, p.mint, p.symbol, bal]);
+  const showDrip = !!me && p.kind === "call" && bal.data != null && (bal.data === 0 || lacking);
 
   async function write() {
     if (!t || !p.rung || !me) return;
@@ -227,6 +239,13 @@ function WriteTicket(p: { kind: Kind; days: number; rung: Rung | null; mint: str
             {p.kind === "call" && bal.data != null && <button className="mini" onClick={() => setQty(String(Math.floor(bal.data!)))}>max {fmtTokens(bal.data)}</button>}
           </div>
         </label>
+        {(showDrip || drip.msg) && (
+          <div className="drip">
+            {showDrip && <span>{bal.data === 0 ? `You hold no ${p.symbol} on devnet.` : `Not enough ${p.symbol}.`}</span>}
+            {showDrip && <button className="mini" disabled={drip.busy} onClick={getSome}>{drip.busy ? "Minting…" : `Get $500 of ${p.symbol}`}</button>}
+            {drip.msg && <em>{drip.msg}</em>}
+          </div>
+        )}
         <div className="two">
           <label><span>Strike</span><output>{p.rung ? `${p.rung.strikeMult}x · ${fmtUsd(p.rung.strikeUsd)}` : "pick one"}</output></label>
           <label><span>Expires</span><output>{expiryDate.toLocaleDateString(undefined, { day: "numeric", month: "short" })} · {p.days}d</output></label>

@@ -110,13 +110,23 @@ export async function standin(owner: Address, mainnet: string, all: Coin[], meta
     payer: c.payer, ata: await ataOf(owner, coin.devnet as Address), owner, mint: coin.devnet as Address,
     mintAuthority: c.payer, amount: BigInt(tokens) * 10n ** BigInt(dec), decimals: dec,
   }));
+  // A fresh wallet can't pay the fee to write anything. Top it up a little while the demo wallet can spare it.
+  let sol = 0;
+  const [mine, opsBal] = await Promise.all([
+    c.rpc.getBalance(owner).send().then(r => r.value),
+    c.rpc.getBalance(c.payer.address).send().then(r => r.value),
+  ]);
+  if (mine < 20_000_000n && opsBal > 250_000_000n) {
+    sol = 0.05;
+    plans.push(singleInstructionPlan(getTransferSolInstruction({ source: c.payer, destination: owner, amount: lamports(50_000_000n) })));
+  }
   await c.sendTransactions(sequentialInstructionPlan(plans));
   lastCoinDrip.set(key, Date.now());
   if (fresh) {
     all.push(coin);
     writeFileSync(STANDINS_PATH, JSON.stringify(all.filter(x => x.kind?.startsWith("added")), null, 2) + "\n");
   }
-  return { coin, minted: tokens };
+  return { coin, minted: tokens, sol };
 }
 
 async function ataOf(owner: Address, mint: Address) {

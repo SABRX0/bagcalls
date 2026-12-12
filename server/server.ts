@@ -142,13 +142,15 @@ async function api(url: URL, req: Request): Promise<Response> {
     if (!BASE58.test(mint)) return json({ error: "bad token address" }, 400);
     const main = mainnetOf(mint);
     const m = await getMarket(main);
-    if (m.hoursOfData < MIN_DAYS * 24) return json({ error: "Under a week of price history, too little to price a week long option." }, 400);
-    if ((m.mcapUsd ?? 0) < MIN_MCAP) return json({ error: "Under $1M market cap, too small to list." }, 400);
-    if (m.liquidityAllUsd < 10_000) return json({ error: "Under $10k of pool liquidity, too thin to exercise into." }, 400);
-    if (m.safety.honeypot === "yes") return json({ error: "CoinGecko flags this coin as a honeypot." }, 400);
+    // the floors gate new coins; a coin already on devnet can always be dripped
+    const exists = coins.some(x => x.mainnet === main && x.devnet);
+    if (!exists && m.hoursOfData < MIN_DAYS * 24) return json({ error: "Under a week of price history, too little to price a week long option." }, 400);
+    if (!exists && (m.mcapUsd ?? 0) < MIN_MCAP) return json({ error: "Under $1M market cap, too small to list." }, 400);
+    if (!exists && m.liquidityAllUsd < 10_000) return json({ error: "Under $10k of pool liquidity, too thin to exercise into." }, 400);
+    if (!exists && m.safety.honeypot === "yes") return json({ error: "CoinGecko flags this coin as a honeypot." }, 400);
     const r = await standin(owner as Address, main, coins,
       { symbol: m.safety.symbol, name: m.safety.name, kind: `added · ${m.pool.dex}` }, m);
-    return json({ devnet: r.coin.devnet, minted: r.minted, symbol: r.coin.symbol });
+    return json({ devnet: r.coin.devnet, minted: r.minted, symbol: r.coin.symbol, sol: r.sol });
   }
 
   const token = url.searchParams.get("token") ?? "";

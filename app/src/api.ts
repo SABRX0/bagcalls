@@ -48,7 +48,7 @@ export const api = {
   coins: () => get<CoinRow[]>("/api/coins"),
   discover: (list: "trending" | "large" | "mid" | "tail") => get<CoinRow[]>(`/api/discover?list=${list}`),
   search: (q: string) => get<SearchHit[]>(`/api/search?q=${encodeURIComponent(q)}`),
-  standin: (owner: string, mint: string) => post<{ devnet: string; minted: number; symbol: string }>("/api/standin", { owner, mint }),
+  standin: (owner: string, mint: string) => post<{ devnet: string; minted: number; symbol: string; sol?: number }>("/api/standin", { owner, mint }),
   market: (token: string) => get<{ coin: CoinRow | null; market: Market }>(`/api/market?token=${token}`),
   ladder: (token: string, kind: Kind, days: number) => get<Ladder>(`/api/ladder?token=${token}&kind=${kind}&days=${days}`),
   quote: (token: string, kind: Kind, strike: number, days: number) =>
