@@ -9,7 +9,7 @@ not_found_handling = "single-page-application"
 run_worker_first = ["/api/*"]
 
 [vars]
-RPC_URL = "https://api.devnet.solana.com"
+RPC_URL = "https://solana-devnet.api.onfinality.io/public"
 
 [triggers]
 crons = ["* * * * *"]
@@ -17,4 +17,4 @@ crons = ["* * * * *"]
 # KV for drip throttles and added coins. Create with: bunx wrangler kv namespace create STORE
 [[kv_namespaces]]
 binding = "STORE"
-id = "REPLACE_WITH_KV_ID"
+id = "ca011417f4de408299546b833d82566c"

@@ -3,7 +3,7 @@
 // fetches and summarises market data, and signs devnet transactions. Option prices are computed in
 // the browser from the market data, so no request here does heavy math (a free Worker gets 10ms of CPU).
 import { isAddress, type Address } from "@solana/kit";
-import { market, setCgKey, type Market } from "../pricing/engine";
+import { market, setCgKey } from "../pricing/engine";
 import demo from "./demo-coins.json";
 import { faucet, ops, pricerTick, setOpsKey, standin, type Coin, type Store } from "./devnet";
 import { list, search, MIN_DAYS, MIN_MCAP, type Candidate, type ListName } from "./discover";
@@ -59,26 +59,18 @@ export function createApp(o: AppOptions) {
 
   // Market data per token for 2 minutes: hourly candles do not move faster than that,
   // and it keeps us far inside the API rate limit.
-  const markets = new Map<string, { at: number; p: Promise<Market> }>();
-  function getMarket(token: string): Promise<Market> {
-    const hit = markets.get(token);
-    if (hit && Date.now() - hit.at < 120_000) return hit.p;
-    const p = market(token);
-    markets.set(token, { at: Date.now(), p });
-    p.catch(() => markets.delete(token));
-    return p;
+  // AIDEV-NOTE: caches hold finished values, never pending promises. A Worker request can't
+  // await a promise another request started (it never settles), so sharing in-flight work breaks there.
+  const memo = new Map<string, { at: number; v: unknown }>();
+  async function cached<T>(key: string, ms: number, f: () => Promise<T>): Promise<T> {
+    const hit = memo.get(key);
+    if (hit && Date.now() - hit.at < ms) return hit.v as T;
+    const v = await f();
+    memo.set(key, { at: Date.now(), v });
+    return v;
   }
+  const getMarket = (token: string) => cached(`market:${token}`, 120_000, () => market(token));
 
-  // Lists and searches for five minutes
-  const lists = new Map<string, { at: number; p: Promise<unknown> }>();
-  function cached<T>(key: string, ms: number, f: () => Promise<T>): Promise<T> {
-    const hit = lists.get(key);
-    if (hit && Date.now() - hit.at < ms) return hit.p as Promise<T>;
-    const p = f();
-    lists.set(key, { at: Date.now(), p });
-    p.catch(() => lists.delete(key));
-    return p;
-  }
 
   const asCoin = (c: Candidate) => {
     const known = byAny(c.mint);

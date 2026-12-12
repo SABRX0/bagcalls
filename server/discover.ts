@@ -54,12 +54,13 @@ export type ListName = "trending" | "large" | "mid" | "tail";
 // else: stablecoins, staked SOL, wrapped or bridged coins, tokenized stocks, RWAs, LP tokens.
 // Built to fit a free Cloudflare Worker (50 outgoing requests, 10ms of CPU): two category pages, then
 // one small coins/{id} lookup per candidate for its Solana mint and categories, remembered for a week.
-const memo = new Map<string, { at: number; v: Promise<any> }>();
-function remember<T>(key: string, f: () => Promise<T>, ms: number): Promise<T> {
+// finished values only: a Worker request can't await a promise another request started
+const memo = new Map<string, { at: number; v: any }>();
+async function remember<T>(key: string, f: () => Promise<T>, ms: number): Promise<T> {
   const h = memo.get(key);
   if (h && Date.now() - h.at < ms) return h.v;
-  const v = f(); memo.set(key, { at: Date.now(), v });
-  v.catch(() => memo.delete(key));
+  const v = await f();
+  memo.set(key, { at: Date.now(), v });
   return v;
 }
 const markets = (cat: string) => remember(`cat:${cat}`, () =>
