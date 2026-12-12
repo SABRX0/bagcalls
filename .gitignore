@@ -10,3 +10,5 @@ app/dist/
 server/standins.json
 .gstack/
 demo/
+.dev.vars
+.wrangler/

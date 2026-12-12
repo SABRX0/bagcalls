@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Address } from "@solana/kit";
 import { useConnectedWallet } from "@solana/kit-plugin-wallet/react";
 import * as sdk from "../../clients/sdk";
-import { api, fetchOptions, type Kind, type Ladder, type OptRow, type Rung } from "./api";
+import { api, fetchOptions, ladderOf, quoteOf, type Kind, type Ladder, type Market, type OptRow, type Rung } from "./api";
 import { client, explorerAddr } from "./client";
 import { buyCostSol, fmtPct, fmtSol, fmtTokens, fmtUsd, fmtChange, fromBase, odds, sellProceedsSol, terms, timeLeft, toBase, toLamports, toSol, tokenReserve } from "./econ";
 import { send } from "./tx";
@@ -31,10 +31,10 @@ export function CoinPage({ token }: { token: string }) {
   const mk = useAsync(() => api.market(token), [token], 120_000);
   const [kind, setKind] = useState<Kind>("call");
   const [days, setDays] = useState(7);
-  const lad = useAsync(() => api.ladder(token, kind, days), [token, kind, days]);
+  // priced here in the browser from the market the server sent
+  const ladder = useMemo(() => (mk.data?.market ? ladderOf(mk.data.market, kind, days) : undefined), [mk.data, kind, days]);
   const [strike, setStrike] = useState<number | null>(null);
   useEffect(() => { setStrike(null); }, [kind, days]);
-  const ladder = lad.data;
   const chosen = strike ?? ladder?.suggested ?? null;
   const rung = ladder?.rungs.find(r => r.strikeMult === chosen) ?? null;
 
@@ -94,7 +94,7 @@ export function CoinPage({ token }: { token: string }) {
                 {EXPIRIES.map(d => <button key={d} className={days === d ? "on" : ""} onClick={() => setDays(d)}>{d}d</button>)}
               </div>
             </div>
-            <LadderTable ladder={ladder} chosen={chosen} onPick={setStrike} spotUsd={m.spotUsd} loading={lad.loading} />
+            <LadderTable ladder={ladder} chosen={chosen} onPick={setStrike} spotUsd={m.spotUsd} loading={mk.loading} />
             <p className="fine">
               {kind === "call"
                 ? "A call pays the buyer if the coin ends above the strike. The writer keeps the premium either way."
@@ -121,7 +121,7 @@ export function CoinPage({ token }: { token: string }) {
           {mint
             ? <WriteTicket kind={kind} days={days} rung={rung} mint={mint} symbol={m.safety.symbol} spotSol={m.spotSol} spotUsd={m.spotUsd} reserve={reserve} decimals={coin?.decimals ?? DECIMALS_DEFAULT} onDone={book.reload} />
             : <StandinTicket token={token} symbol={m.safety.symbol} onDone={mk.reload} />}
-          <Book rows={book.data ?? []} token={token} symbol={m.safety.symbol} spotSol={m.spotSol} reserve={reserve} decimals={coin?.decimals ?? DECIMALS_DEFAULT} onDone={book.reload} />
+          <Book rows={book.data ?? []} token={token} market={m} symbol={m.safety.symbol} spotSol={m.spotSol} reserve={reserve} decimals={coin?.decimals ?? DECIMALS_DEFAULT} onDone={book.reload} />
         </div>
       </div>
     </section>
@@ -284,7 +284,7 @@ function WriteTicket(p: { kind: Kind; days: number; rung: Rung | null; mint: str
   );
 }
 
-function Book(p: { rows: OptRow[]; token: string; symbol: string; spotSol: number; reserve: number; decimals: number; onDone: () => void }) {
+function Book(p: { rows: OptRow[]; token: string; market: Market; symbol: string; spotSol: number; reserve: number; decimals: number; onDone: () => void }) {
   const wallet = useConnectedWallet(client);
   const me = wallet?.account.address;
   const listed = p.rows.filter(o => o.listed && Number(o.expiry) > Date.now() / 1000);
@@ -301,8 +301,8 @@ function Book(p: { rows: OptRow[]; token: string; symbol: string; spotSol: numbe
         const k = toSol(o.strikeLamports) / (tokens * p.spotSol);
         const daysLeft = Math.max(1, Math.ceil((Number(o.expiry) - Date.now() / 1000) / 86400));
         try {
-          const q = await api.quote(p.token, o.kindName, Number(k.toFixed(3)), daysLeft);
-          out[o.address] = (q.quote.fairPct / 100) * tokens * p.spotSol;
+          const q = quoteOf(p.market, o.kindName, Number(k.toFixed(3)), daysLeft);
+          out[o.address] = (q.fairPct / 100) * tokens * p.spotSol;
         } catch {}
       }
       if (live) setFair(out);

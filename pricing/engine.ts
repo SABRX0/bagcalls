@@ -7,13 +7,16 @@
 
 const ROOT = "https://pro-api.coingecko.com/api/v3";
 const BASE = ROOT + "/onchain";
-const KEY = process.env.CG_KEY;
+// The key lives on the server only. Bun reads it from the environment; a Cloudflare Worker
+// passes its secret in with setCgKey. The browser imports the pure pricing functions and never calls cg().
+let KEY: string | undefined = typeof process !== "undefined" ? process.env?.CG_KEY : undefined;
+export function setCgKey(k: string | undefined) { if (k) KEY = k; }
 
 export async function cg(path: string, base = BASE): Promise<any> {
   for (let attempt = 0; attempt < 3; attempt++) {
     if (!KEY) throw new Error("CG_KEY not set (read it from Keychain, never a file)");
     const r = await fetch(base + path, { headers: { "x-cg-pro-api-key": KEY } });
-    if (r.status === 429) { await Bun.sleep(1500 * (attempt + 1)); continue; }
+    if (r.status === 429) { await new Promise(r => setTimeout(r, 1500 * (attempt + 1))); continue; }
     if (!r.ok) throw new Error(`CoinGecko ${r.status} on ${path}`);
     return r.json();
   }
@@ -312,8 +315,8 @@ export function ladder(m: Market, kind: Kind, days: number) {
   return { kind, days, suggested: pick.strikeMult, rungs };
 }
 
-if (import.meta.main) {
-  const [token, kind, k, d] = process.argv.slice(2);
+if ((import.meta as any).main && typeof (globalThis as any).Bun !== "undefined") {
+  const [token, kind, k, d] = (process as any).argv.slice(2);
   const m = await market(token);
   console.log(m.safety.symbol, "vol", (m.volAnnual * 100).toFixed(0) + "%", m.warnings);
   console.log(JSON.stringify(price(m, (kind ?? "call") as Kind, Number(k ?? 2), Number(d ?? 7)), null, 2));

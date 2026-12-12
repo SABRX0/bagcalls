@@ -100,6 +100,18 @@ bun run server                    # app and API on :8787
 
 `scripts/e2e.ts` runs the whole flow with two wallets: faucet, write with auto pricing, buy, exercise, then the same for a put.
 
+### Hosting on Cloudflare Workers (free plan)
+
+The same API runs as a Worker (`worker/index.ts`, `wrangler.toml`) that also serves the built app. A free Worker gets 10ms of CPU per request, so option prices are computed in the browser from the market data the Worker returns; the Worker only fetches CoinGecko data, keeps the keys and signs devnet transactions. A cron trigger runs the auto pricer every minute.
+
+```sh
+bun run build
+bunx wrangler kv namespace create STORE                     # put the id in wrangler.toml
+security find-generic-password -s coingecko -w | bunx wrangler secret put CG_KEY
+bunx wrangler secret put OPS_KEY < keys/ops.json            # devnet ops keypair
+bunx wrangler deploy
+```
+
 ## Devnet stand ins
 
 Long tail coins only exist on mainnet. On devnet the app trades stand in tokens priced from the live mainnet coins. Everything onchain is real devnet state; every number is real mainnet data.

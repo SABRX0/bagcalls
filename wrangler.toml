@@ -1,0 +1,20 @@
+name = "bagcalls"
+main = "worker/index.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "app/dist"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+[vars]
+RPC_URL = "https://api.devnet.solana.com"
+
+[triggers]
+crons = ["* * * * *"]
+
+# KV for drip throttles and added coins. Create with: bunx wrangler kv namespace create STORE
+[[kv_namespaces]]
+binding = "STORE"
+id = "REPLACE_WITH_KV_ID"

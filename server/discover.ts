@@ -49,49 +49,62 @@ const listable = (c: Candidate) =>
 export type ListName = "trending" | "large" | "mid" | "tail";
 
 // ---- large and mid caps ----
-// Universe: every Solana memecoin, plus Solana ecosystem coins that live only on Solana
-// (bridged LINK or AAVE carry an Ethereum or BNB address and are dropped), minus anything that
-// tracks something else: stablecoins, staked SOL, wrapped or bridged coins, tokenized stocks, RWAs, LP tokens.
+// Universe: every Solana memecoin, plus Solana ecosystem coins that live only on Solana (bridged LINK
+// or AAVE carry an Ethereum or BNB address and are dropped), minus anything that tracks something
+// else: stablecoins, staked SOL, wrapped or bridged coins, tokenized stocks, RWAs, LP tokens.
+// Built to fit a free Cloudflare Worker (50 outgoing requests, 10ms of CPU): two category pages, then
+// one small coins/{id} lookup per candidate for its Solana mint and categories, remembered for a week.
 const memo = new Map<string, { at: number; v: Promise<any> }>();
-function daily<T>(key: string, f: () => Promise<T>, ms = 6 * 3600_000): Promise<T> {
+function remember<T>(key: string, f: () => Promise<T>, ms: number): Promise<T> {
   const h = memo.get(key);
   if (h && Date.now() - h.at < ms) return h.v;
   const v = f(); memo.set(key, { at: Date.now(), v });
   v.catch(() => memo.delete(key));
   return v;
 }
-const markets = (cat: string) => daily(`cat:${cat}`, () =>
-  cg(`/coins/markets?vs_currency=usd&category=${cat}&order=market_cap_desc&per_page=250`, ROOT) as Promise<any[]>);
-const platforms = () => daily("platforms", async () => {
-  const list: any[] = await cg(`/coins/list?include_platform=true`, ROOT);
-  return new Map(list.map(c => [c.id as string, (c.platforms ?? {}) as Record<string, string>]));
-}, 24 * 3600_000);
+const markets = (cat: string) => remember(`cat:${cat}`, () =>
+  cg(`/coins/markets?vs_currency=usd&category=${cat}&order=market_cap_desc&per_page=120`, ROOT) as Promise<any[]>, 30 * 60_000);
+type Info = { mint: string | null; bridged: boolean; tracker: boolean };
+const info = (id: string) => remember<Info>(`coin:${id}`, async () => {
+  const d = await cg(`/coins/${id}?localization=false&tickers=false&market_data=false&community_data=false&developer_data=false&sparkline=false`, ROOT);
+  const p: Record<string, string> = d.platforms ?? {};
+  const cats: string[] = (d.categories ?? []).filter(Boolean);
+  return {
+    mint: p.solana || null,
+    bridged: ["ethereum", "binance-smart-chain"].some(k => p[k]),
+    tracker: cats.some(c => TRACKER.test(c)),
+  };
+}, 7 * 86400_000);
 
-const EXCLUDE = ["stablecoins", "liquid-staking-tokens", "wrapped-tokens", "bridged-tokens", "tokenized-stock", "xstocks-ecosystem", "real-world-assets-rwa"];
+const TRACKER = /stablecoin|liquid (re)?staking tokens|wrapped|bridged|tokenized|real world asset|xstocks|liquidity provider/i;
+// cheap screen before spending a lookup: names that are obviously a dollar, a wrapper or a staked coin
+const OBVIOUS = (c: any) => /usd|eur|btc|eth/i.test(c.symbol) || /staked|wrapped|bridged|dollar|treasury|fund|gold|liquidity provider/i.test(c.name);
 
 async function byCap(min: number, max: number, limit: number): Promise<Candidate[]> {
-  const [memes, eco, plat, ...trackers] = await Promise.all([
-    markets("solana-meme-coins"), markets("solana-ecosystem"), platforms(),
-    ...EXCLUDE.map(c => markets(c).catch(() => [])),
-  ]);
-  const skipIds = new Set(trackers.flat().map((c: any) => c.id));
+  const [memes, eco] = await Promise.all([markets("solana-meme-coins"), markets("solana-ecosystem")]);
   const memeIds = new Set(memes.map((c: any) => c.id));
-  const out = new Map<string, Candidate>();
-  for (const c of [...memes, ...eco].sort((a, b) => (b.market_cap ?? 0) - (a.market_cap ?? 0))) {
-    const cap = c.market_cap ?? 0;
+  const seen = new Set<string>();
+  const pool = [...memes, ...eco]
+    .filter(c => !seen.has(c.id) && seen.add(c.id))
+    .filter(c => (c.market_cap ?? 0) >= min && (c.market_cap ?? 0) < max)
     // a coin nobody trades can't back an option: $50k a day is the floor
-    if (cap < min || cap >= max || skipIds.has(c.id) || (c.total_volume ?? 0) < 50_000) continue;
-    const p = plat.get(c.id) ?? {};
-    const mint = p.solana;
-    if (!mint || SKIP.has(mint) || out.has(mint)) continue;
-    const bridged = ["ethereum", "binance-smart-chain"].some(k => p[k]);
-    if (!memeIds.has(c.id) && bridged) continue;
-    if (/usd|eur/i.test(c.symbol) || /liquidity provider/i.test(c.name)) continue;
-    out.set(mint, {
-      mint, symbol: String(c.symbol).toUpperCase(), name: c.name, image: c.image ?? null,
-      liquidityUsd: 0, volume24hUsd: c.total_volume ?? 0, poolCreatedAt: "", dex: "", mcapUsd: cap,
+    .filter(c => (c.total_volume ?? 0) >= 50_000 && !OBVIOUS(c))
+    .sort((a, b) => (b.market_cap ?? 0) - (a.market_cap ?? 0))
+    .slice(0, 36);
+  const out = new Map<string, Candidate>();
+  // look coins up ten at a time, biggest first, until the board is full
+  for (let i = 0; i < pool.length && out.size < limit; i += 10) {
+    const batch = pool.slice(i, i + 10);
+    const infos = await Promise.all(batch.map(c => info(c.id).catch(() => null)));
+    batch.forEach((c, j) => {
+      const f = infos[j];
+      if (!f?.mint || SKIP.has(f.mint) || out.has(f.mint) || out.size >= limit) return;
+      if (f.tracker || (!memeIds.has(c.id) && f.bridged)) return;
+      out.set(f.mint, {
+        mint: f.mint, symbol: String(c.symbol).toUpperCase(), name: c.name, image: c.image ?? null,
+        liquidityUsd: 0, volume24hUsd: c.total_volume ?? 0, poolCreatedAt: "", dex: "", mcapUsd: c.market_cap,
+      });
     });
-    if (out.size >= limit) break;
   }
   return [...out.values()];
 }

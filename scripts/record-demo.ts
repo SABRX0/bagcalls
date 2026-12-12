@@ -10,7 +10,8 @@ import {
 import { signer } from "@solana/kit-plugin-signer";
 import { getTransferSolInstruction } from "@solana-program/system";
 import { pollingRpc as solanaRpc } from "../shared/pollingRpc";
-import { loadSigner, RPC_URL } from "../server/devnet";
+import { RPC_URL } from "../server/devnet";
+import { loadSigner } from "../shared/keyfile";
 
 const APP = process.env.APP ?? "http://127.0.0.1:8787";
 const OUT = process.env.OUT ?? new URL("../demo/", import.meta.url).pathname;

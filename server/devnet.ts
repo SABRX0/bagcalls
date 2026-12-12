@@ -1,6 +1,6 @@
-// Devnet operations: the faucet and the auto pricer. Both sign with keys/ops.json,
-// a devnet-only key that is the stand-in mints' authority and every auto-priced listing's pricer.
-import { readFileSync, existsSync, writeFileSync } from "node:fs";
+// Devnet operations: the faucet, coins on demand and the auto pricer. All sign with the ops key, a
+// devnet-only key that is the stand-in mints' authority and every auto-priced listing's pricer.
+// Runtime neutral: the Bun server and the Cloudflare Worker hand in the key bytes and a Store.
 import {
   createClient, createKeyPairSignerFromBytes, generateKeyPairSigner, lamports, sequentialInstructionPlan, singleInstructionPlan, type Address, type KeyPairSigner,
 } from "@solana/kit";
@@ -9,42 +9,60 @@ import { signer } from "@solana/kit-plugin-signer";
 import { getCreateMintInstructionPlan, getMintToATAInstructionPlan } from "@solana-program/token";
 import { getTransferSolInstruction } from "@solana-program/system";
 import { getOptDecoder, getOptSize, OptKind, OptState, PROGRAM_ID, updatePremiumIx, type Opt } from "../clients/sdk";
-import { market, price, type Market } from "../pricing/engine";
-
+import { bootstrapEnds, price, type Market } from "../pricing/engine";
 import { installRpcRetry } from "../shared/retryFetch";
 
-export const RPC_URL = process.env.RPC_URL ?? "https://api.devnet.solana.com";
+export const RPC_URL = (typeof process !== "undefined" && process.env?.RPC_URL) || "https://api.devnet.solana.com";
 installRpcRetry(RPC_URL);
-const OPS_PATH = new URL("../keys/ops.json", import.meta.url).pathname;
 
-export async function loadSigner(path: string): Promise<KeyPairSigner> {
-  return createKeyPairSignerFromBytes(new Uint8Array(JSON.parse(readFileSync(path, "utf8"))));
+// Small key value store with expiry. Bun keeps it in memory; the Worker uses KV.
+export type Store = {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string, ttlSeconds?: number): Promise<void>;
+};
+
+export function memoryStore(): Store {
+  const m = new Map<string, { v: string; until: number }>();
+  return {
+    async get(k) { const e = m.get(k); if (!e || e.until < Date.now()) { m.delete(k); return null; } return e.v; },
+    async put(k, v, ttl) { m.set(k, { v, until: ttl ? Date.now() + ttl * 1000 : Infinity }); },
+  };
 }
 
+// Throttles. KV can't expire anything sooner than 60 seconds, so each key stores the time it was
+// used and short windows are checked against that time.
+async function recent(store: Store, key: string, seconds: number): Promise<boolean> {
+  return Date.now() - Number(await store.get(key) ?? 0) < seconds * 1000;
+}
+async function mark(store: Store, key: string, seconds: number) {
+  await store.put(key, String(Date.now()), Math.max(60, seconds));
+}
+
+let opsBytes: Uint8Array | null = null;
 let opsClient: Awaited<ReturnType<typeof makeClient>> | null = null;
+export function setOpsKey(bytes: Uint8Array | null) { opsBytes = bytes; opsClient = null; }
+
 async function makeClient(s: KeyPairSigner) {
   return createClient().use(signer(s)).use(solanaRpc({ rpcUrl: RPC_URL, transactionConfig: { version: 0 } }));
 }
 export async function ops() {
   if (opsClient) return opsClient;
-  if (!existsSync(OPS_PATH)) return null;
-  opsClient = await makeClient(await loadSigner(OPS_PATH));
+  if (!opsBytes) return null;
+  opsClient = await makeClient(await createKeyPairSignerFromBytes(opsBytes));
   return opsClient;
 }
 
-export type Coin = { symbol: string; name?: string; kind?: string; mainnet: string; devnet: string | null; decimals?: number };
+export type Coin = { symbol: string; name?: string; kind?: string; image?: string | null; mainnet: string; devnet: string | null; decimals?: number };
 
 // ---------- faucet ----------
 
-const lastDrip = new Map<string, number>();
 const USD_PER_COIN = 500;
 
-export async function faucet(owner: Address, coins: Coin[], marketOf: (t: string) => Promise<Market>) {
+export async function faucet(store: Store, owner: Address, coins: Coin[], marketOf: (t: string) => Promise<Market>) {
   const c = await ops();
-  if (!c) throw new Error("Faucet is not set up on this server (no keys/ops.json).");
-  const last = lastDrip.get(owner) ?? 0;
-  if (Date.now() - last < 10 * 60_000) throw new Error("One drip per wallet every 10 minutes.");
-  lastDrip.set(owner, Date.now());
+  if (!c) throw new Error("Faucet is not set up on this server (no ops key).");
+  if (await recent(store, `drip:${owner}`, 600)) throw new Error("One drip per wallet every 10 minutes.");
+  await mark(store, `drip:${owner}`, 600);
 
   const minted: { symbol: string; amount: number }[] = [];
   const plans = [];
@@ -69,40 +87,37 @@ export async function faucet(owner: Address, coins: Coin[], marketOf: (t: string
   const sigs: string[] = [];
   const walk = (r: any) => { if (r?.context?.signature) sigs.push(r.context.signature); (r?.plans ?? []).forEach(walk); };
   walk(result);
-  const last_ = { context: { signature: sigs[sigs.length - 1] } };
-  return { signature: last_?.context?.signature ?? "", minted, sol };
+  return { signature: sigs[sigs.length - 1] ?? "", minted, sol };
 }
 
 // ---------- stand ins on demand ----------
 
 // Any coin CoinGecko can price gets a devnet twin on first use: a fresh mint whose authority is
 // the ops key, then $500 of it to the wallet that asked. Creation is throttled and capped so
-// a stranger can't drain the ops wallet.
-const STANDINS_PATH = new URL("./standins.json", import.meta.url).pathname;
-export function loadStandins(): Coin[] {
-  try { return JSON.parse(readFileSync(STANDINS_PATH, "utf8")); } catch { return []; }
-}
+// a stranger can't drain the ops wallet. `save` persists the list of added coins.
 const MAX_STANDINS = 60;
-let lastCreate = 0;
-const lastCoinDrip = new Map<string, number>();
 
-export async function standin(owner: Address, mainnet: string, all: Coin[], meta: { symbol: string; name: string; kind: string }, m: Market) {
+export async function standin(
+  store: Store, owner: Address, mainnet: string, all: Coin[],
+  meta: { symbol: string; name: string; kind: string; image?: string | null }, m: Market,
+  save: (added: Coin[]) => Promise<void>,
+) {
   const c = await ops();
-  if (!c) throw new Error("Stand ins are not set up on this server (no keys/ops.json).");
+  if (!c) throw new Error("Stand ins are not set up on this server (no ops key).");
   let coin = all.find(x => x.mainnet === mainnet && x.devnet);
-  const key = owner + mainnet;
-  if (Date.now() - (lastCoinDrip.get(key) ?? 0) < 10 * 60_000) throw new Error("One drip of each coin per wallet every 10 minutes.");
+  const key = `coindrip:${owner}:${mainnet}`;
+  if (await recent(store, key, 600)) throw new Error("One drip of each coin per wallet every 10 minutes.");
 
   const plans = [];
   let fresh: KeyPairSigner | null = null;
   if (!coin) {
     if (all.filter(x => x.kind?.startsWith("added")).length >= MAX_STANDINS) throw new Error("The demo has reached its limit of added coins.");
-    if (Date.now() - lastCreate < 15_000) throw new Error("Someone just added a coin. Try again in a few seconds.");
+    if (await recent(store, "create", 15)) throw new Error("Someone just added a coin. Try again in a few seconds.");
     if ((await c.rpc.getBalance(c.payer.address).send()).value < 100_000_000n) throw new Error("The demo wallet is low on devnet SOL.");
-    lastCreate = Date.now();
+    await mark(store, "create", 15);
     fresh = await generateKeyPairSigner();
     plans.push(await getCreateMintInstructionPlan(c, { payer: c.payer, newMint: fresh, decimals: 6, mintAuthority: c.payer.address }));
-    coin = { symbol: meta.symbol, name: meta.name, kind: meta.kind, mainnet, devnet: fresh.address, decimals: 6 };
+    coin = { symbol: meta.symbol, name: meta.name, kind: meta.kind, image: meta.image ?? null, mainnet, devnet: fresh.address, decimals: 6 };
   }
   const dec = coin.decimals ?? 6;
   const tokens = Math.round(USD_PER_COIN / m.spotUsd);
@@ -121,10 +136,10 @@ export async function standin(owner: Address, mainnet: string, all: Coin[], meta
     plans.push(singleInstructionPlan(getTransferSolInstruction({ source: c.payer, destination: owner, amount: lamports(50_000_000n) })));
   }
   await c.sendTransactions(sequentialInstructionPlan(plans));
-  lastCoinDrip.set(key, Date.now());
+  await mark(store, key, 600);
   if (fresh) {
     all.push(coin);
-    writeFileSync(STANDINS_PATH, JSON.stringify(all.filter(x => x.kind?.startsWith("added")), null, 2) + "\n");
+    await save(all.filter(x => x.kind?.startsWith("added")));
   }
   return { coin, minted: tokens, sol };
 }
@@ -137,43 +152,48 @@ async function ataOf(owner: Address, mint: Address) {
 
 // ---------- auto pricer ----------
 
-// Every minute: for each listed option that names us as pricer, recompute fair value at its
-// strike and time left, and push the new premium if it moved more than 2% or the offer is about to lapse.
-export function startPricer(coins: Coin[], marketOf: (t: string) => Promise<Market>, log = console.log) {
-  const tick = async () => {
-    const c = await ops();
-    if (!c) return;
-    try {
-      const accs: any[] = await c.rpc.getProgramAccounts(PROGRAM_ID, {
-        encoding: "base64",
-        filters: [{ dataSize: BigInt(getOptSize()) }, { memcmp: { offset: 8n + 1n + 32n * 3n + 8n * 5n, bytes: c.payer.address, encoding: "base58" } }],
-      }).send();
-      const now = Math.floor(Date.now() / 1000);
-      const dec = getOptDecoder();
-      for (const a of accs) {
-        const o: Opt = dec.decode(Buffer.from(a.account.data[0], "base64"));
-        if (o.state !== OptState.Listed || Number(o.expiry) <= now + 120) continue;
-        const coin = coins.find(x => x.devnet === o.mint);
-        if (!coin) continue;
-        const m = await marketOf(coin.mainnet);
-        const tokens = Number(o.amount) / 10 ** (coin.decimals ?? 6);
-        const notionalSol = tokens * m.spotSol;
-        const k = (Number(o.strikeLamports) / 1e9) / notionalSol;
-        const days = Math.max(1, (Number(o.expiry) - now) / 86400);
-        const q = price(m, o.kind === OptKind.Call ? "call" : "put", k, Math.round(days));
-        let next = BigInt(Math.round(q.premiumPct / 100 * notionalSol * 1e9));
-        if (next < o.premiumFloorLamports) next = o.premiumFloorLamports;
-        const moved = Math.abs(Number(next - o.premiumLamports)) > Number(o.premiumLamports) * 0.02;
-        const lapsing = Number(o.offerDeadline) < now + 600;
-        if (!moved && !lapsing) continue;
-        const deadline = BigInt(Math.min(now + 3600, Number(o.expiry) - 60));
-        await c.sendTransaction([updatePremiumIx(c.payer, a.pubkey, next, deadline)]);
-        log(`repriced ${coin.symbol} ${a.pubkey.slice(0, 6)}: ${Number(o.premiumLamports) / 1e9} -> ${Number(next) / 1e9} SOL`);
-      }
-    } catch (e: any) {
-      log("pricer error:", e?.message ?? e);
+const fromB64 = (s: string) => Uint8Array.from(atob(s), ch => ch.charCodeAt(0));
+
+// One pass: for each listed option that names us as pricer, recompute fair value at its strike and
+// time left, and push the new premium if it moved more than 2% or the offer is about to lapse.
+// `paths` and `maxUpdates` keep a pass small enough for a free Cloudflare cron (10ms of CPU).
+export async function pricerTick(
+  coins: Coin[], marketOf: (t: string) => Promise<Market>, log: (...a: any[]) => void = console.log,
+  { paths = 20000, maxUpdates = Infinity }: { paths?: number; maxUpdates?: number } = {},
+) {
+  const c = await ops();
+  if (!c) return;
+  try {
+    const accs: any[] = await c.rpc.getProgramAccounts(PROGRAM_ID, {
+      encoding: "base64",
+      filters: [{ dataSize: BigInt(getOptSize()) }, { memcmp: { offset: 8n + 1n + 32n * 3n + 8n * 5n, bytes: c.payer.address, encoding: "base58" } }],
+    }).send();
+    const now = Math.floor(Date.now() / 1000);
+    const dec = getOptDecoder();
+    let updates = 0;
+    for (const a of accs) {
+      if (updates >= maxUpdates) break;
+      const o: Opt = dec.decode(fromB64(a.account.data[0]));
+      if (o.state !== OptState.Listed || Number(o.expiry) <= now + 120) continue;
+      const coin = coins.find(x => x.devnet === o.mint);
+      if (!coin) continue;
+      const m = await marketOf(coin.mainnet);
+      const tokens = Number(o.amount) / 10 ** (coin.decimals ?? 6);
+      const notionalSol = tokens * m.spotSol;
+      const k = (Number(o.strikeLamports) / 1e9) / notionalSol;
+      const d = Math.max(1, Math.round((Number(o.expiry) - now) / 86400));
+      const q = price(m, o.kind === OptKind.Call ? "call" : "put", k, d, bootstrapEnds(m.returns, d * 24, paths));
+      let next = BigInt(Math.round(q.premiumPct / 100 * notionalSol * 1e9));
+      if (next < o.premiumFloorLamports) next = o.premiumFloorLamports;
+      const moved = Math.abs(Number(next - o.premiumLamports)) > Number(o.premiumLamports) * 0.02;
+      const lapsing = Number(o.offerDeadline) < now + 600;
+      if (!moved && !lapsing) continue;
+      const deadline = BigInt(Math.min(now + 3600, Number(o.expiry) - 60));
+      await c.sendTransaction([updatePremiumIx(c.payer, a.pubkey, next, deadline)]);
+      updates++;
+      log(`repriced ${coin.symbol} ${a.pubkey.slice(0, 6)}: ${Number(o.premiumLamports) / 1e9} -> ${Number(next) / 1e9} SOL`);
     }
-  };
-  tick();
-  return setInterval(tick, Number(process.env.PRICER_MS ?? 60_000));
+  } catch (e: any) {
+    log("pricer error:", e?.message ?? e);
+  }
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, fetchOptions, type CoinRow, type SearchHit } from "./api";
+import { api, fetchOptions, priceRows, type CoinRow, type SearchHit } from "./api";
 import { fmtBig, fmtChange, fmtPct, fmtUsd, odds } from "./econ";
 import { CoinMark, useAsync, VolBar } from "./ui";
 
@@ -20,7 +20,13 @@ export function Markets() {
     return TABS.some(x => x[0] === t) ? t : "demo";
   });
   useEffect(() => sessionStorage.setItem("tab", tab), [tab]);
-  const rows = useAsync(() => (tab === "demo" ? api.coins() : api.discover(tab)), [tab], 120_000);
+  const rows = useAsync(async () => {
+    const out = await priceRows(tab === "demo" ? await api.coins() : await api.discover(tab));
+    // size tabs read biggest first; the rest lead with the best weekly income for a call writer
+    if (tab === "large" || tab === "mid") return out.sort((a, b) => (b.mcapUsd ?? -1) - (a.mcapUsd ?? -1));
+    if (tab === "demo") return out;
+    return out.sort((a, b) => (b.call?.premiumPct ?? -1) - (a.call?.premiumPct ?? -1));
+  }, [tab], 120_000);
   const opts = useAsync(() => fetchOptions(), [], 30_000);
   const openBy = (mint?: string | null) => (mint ? (opts.data ?? []).filter(o => o.listed && o.mint === mint).length : 0);
 

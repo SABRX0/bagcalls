@@ -12,7 +12,8 @@ import { signer } from "@solana/kit-plugin-signer";
 import { getCreateMintInstructionPlan } from "@solana-program/token";
 import { getTransferSolInstruction } from "@solana-program/system";
 import { findConfigPda, initConfigIx } from "../clients/sdk";
-import { loadSigner, RPC_URL } from "../server/devnet";
+import { RPC_URL } from "../server/devnet";
+import { loadSigner } from "../shared/keyfile";
 
 const OPS = new URL("../keys/ops.json", import.meta.url).pathname;
 const COINS = new URL("../server/demo-coins.json", import.meta.url).pathname;

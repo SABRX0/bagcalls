@@ -5,7 +5,8 @@
     "mainnet": "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm",
     "kind": "big memecoin",
     "devnet": "3442DG9wrpNFSCaA9ci8Zj37Fo5wXheLrFA7kDaWhdic",
-    "decimals": 6
+    "decimals": 6,
+    "image": "https://coin-images.coingecko.com/coins/images/33566/large/dogwifhat.jpg?1702499428"
   },
   {
     "symbol": "CLAUDIA",
@@ -13,7 +14,8 @@
     "mainnet": "2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM",
     "kind": "mid cap",
     "devnet": "4UjKhDLB15JnSBzuRKQz1xJhGj3fSa6cnVRA7h1keTpj",
-    "decimals": 6
+    "decimals": 6,
+    "image": "https://coin-images.coingecko.com/coins/images/102179377/large/claudia.png?1795766808"
   },
   {
     "symbol": "BRUH",
@@ -21,7 +23,8 @@
     "mainnet": "PgFtGGquvnv2zEkjG2N2QPvBTBrafuExGYEqahRpump",
     "kind": "pump.fun, 4 weeks old",
     "devnet": "9cfbMvFSdvke97Q5NyhwgHZp24LVP5BgYsP6dcCPAQT2",
-    "decimals": 6
+    "decimals": 6,
+    "image": "https://assets.geckoterminal.com/s36v9lzsex3g26yss2w2exivud3q"
   },
   {
     "symbol": "JOB",
@@ -29,7 +32,8 @@
     "mainnet": "9Pq7aLAbhDG2tTnS22cm6kuysZVcZpLFE368HWuypump",
     "kind": "pump.fun, 5 weeks old",
     "devnet": "J6j6He9YAq3Hwn6hh397myDtmmuVgPPJ2RWQcpJhnL4j",
-    "decimals": 6
+    "decimals": 6,
+    "image": "https://coin-images.coingecko.com/coins/images/102179816/large/dogwifjob.jpg?1793164905"
   },
   {
     "symbol": "NIO",
@@ -37,7 +41,8 @@
     "mainnet": "7SL2VnfYsChvog5oQY9Nmtqu1wceaMiQzWoqoLQpump",
     "kind": "small cap",
     "devnet": "3KTNydhtDWwLUq1sJyX6itzMgkVR5uwtC81eN1FqNB81",
-    "decimals": 6
+    "decimals": 6,
+    "image": "https://assets.geckoterminal.com/wrsjwzc63p1tcwwtdxabol10paqn"
   },
   {
     "symbol": "SPCXx",
@@ -45,6 +50,7 @@
     "mainnet": "Xs3oZwbHvqis4NYcf4YKWmEia2eC84wSiVrcYcTqpH8",
     "kind": "tokenized stock",
     "devnet": "Gyfu23BftrxiwUTBdNfHW75kvKAd1XDxzYHvU1smQgUr",
-    "decimals": 6
+    "decimals": 6,
+    "image": "https://coin-images.coingecko.com/coins/images/102173688/large/SPCXx.png?1780961372"
   }
 ]

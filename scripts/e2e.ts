@@ -6,7 +6,7 @@ import { signer } from "@solana/kit-plugin-signer";
 import * as sdk from "../clients/sdk";
 import { getTransferSolInstruction } from "@solana-program/system";
 import { homedir } from "node:os";
-import { loadSigner } from "../server/devnet";
+import { loadSigner } from "../shared/keyfile";
 import coins from "../server/demo-coins.json";
 
 const API = process.env.API ?? "http://127.0.0.1:8787";
