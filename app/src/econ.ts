@@ -40,6 +40,15 @@ export function exerciseValue(kind: "call" | "put", tokens: number, strikeSol: n
 
 export const fmtSol = (s: number, dp = 3) =>
   !Number.isFinite(s) ? "n/a" : `${s < 0 ? "−" : ""}◎${Math.abs(s).toLocaleString(undefined, { minimumFractionDigits: Math.abs(s) < 1 ? dp : 2, maximumFractionDigits: Math.abs(s) < 1 ? dp : 2 })}`;
+// Sizes, not prices: $1.2B, $45M, $820k
+export const fmtBig = (u?: number | null) => {
+  if (u == null || !Number.isFinite(u) || u <= 0) return "n/a";
+  if (u >= 1e9) return `$${(u / 1e9).toFixed(u >= 1e10 ? 0 : 1)}B`;
+  if (u >= 1e6) return `$${(u / 1e6).toFixed(u >= 1e8 ? 0 : 1)}M`;
+  if (u >= 1e3) return `$${Math.round(u / 1e3)}k`;
+  return `$${Math.round(u)}`;
+};
+
 export const fmtUsd = (u: number) => {
   if (!Number.isFinite(u)) return "n/a";
   if (u >= 1000) return `$${Math.round(u).toLocaleString()}`;

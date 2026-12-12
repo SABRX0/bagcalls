@@ -11,6 +11,7 @@ export type CoinRow = {
   image?: string | null; spotUsd?: number; spotSol?: number; volAnnual?: number; change30d?: number; liquidityUsd?: number;
   warnings?: string[]; call?: { strike: number; premiumPct: number; pItm: number }; put?: { strike: number; premiumPct: number; pItm: number };
   whalePct?: number | null; holders7dPct?: number | null; hoursOfData?: number;
+  mcapUsd?: number | null; volume24hUsd?: number; buyers24h?: number; sellers24h?: number;
   error?: string;
 };
 
@@ -45,7 +46,7 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 
 export const api = {
   coins: () => get<CoinRow[]>("/api/coins"),
-  discover: (list: "trending" | "young") => get<CoinRow[]>(`/api/discover?list=${list}`),
+  discover: (list: "trending" | "large" | "mid" | "tail") => get<CoinRow[]>(`/api/discover?list=${list}`),
   search: (q: string) => get<SearchHit[]>(`/api/search?q=${encodeURIComponent(q)}`),
   standin: (owner: string, mint: string) => post<{ devnet: string; minted: number; symbol: string }>("/api/standin", { owner, mint }),
   market: (token: string) => get<{ coin: CoinRow | null; market: Market }>(`/api/market?token=${token}`),

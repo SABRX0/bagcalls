@@ -116,15 +116,17 @@ Writing several lots of the same position is several `write_call` instructions i
 
 CoinGecko picks the coins, not us.
 
-* **Trending now** comes from `trending_pools`, minus pools under three days old, which have no history to price from.
-* **Young coins** comes from `megafilter`: Solana pools 3 to 60 days old, $20k+ liquidity, passing CoinGecko's GT score and honeypot checks.
+* **Trending now** comes from `trending_pools`, minus coins under a week old or under $1M.
+* **Large caps** ($100M+) and **Mid caps** ($10M to $100M) come from `coins/markets` for Solana memecoins and Solana native coins, with mints from `coins/list`. Stablecoins, staked SOL, wrapped, bridged and tokenized coins are left out, and so is anything trading under $50k a day.
+* **Long tail** ($1M to $10M) comes from `megafilter`: Solana pools a week or older, $20k+ liquidity, passing CoinGecko's GT score and honeypot checks. Most of these coins are not on CoinGecko's main site.
+* Every board has the same floor: a week of trading and $1M of market cap, so a 7 day option always has at least a week of the coin's own history behind it.
 * **Search** uses `search/pools`; a pasted mint opens its page directly.
 
 Both boards are ranked by what a call writer earns this week at the suggested strike. Every coin on them can be priced. To trade one on devnet, a user presses Add: the server mints a devnet twin, sends them $500 of it, and the auto pricer starts covering its listings. A coin needs three days of history and $10k of liquidity to be added.
 
 ## Screens
 
-1. **Markets.** Three boards (demo coins, trending now, young coins) and search. Each row shows price, 30 day volatility, the suggested call and put strike with the weekly yield a seller earns at each, and open listings.
+1. **Markets.** Five boards (demo coins, trending, large caps, mid caps, long tail) and search. Each row shows price, market cap, 24 hour volume, buyers and sellers over 24 hours, 30 day volatility, the suggested call and put strike with the weekly yield a seller earns at each, and open listings.
 2. **Coin.** 30 day chart, a strike ladder with premium and chance of profit for each strike, the order book of listings marked cheap, fair or rich against fair value, and the write form.
 3. **Write.** Amount, lots, strike, expiry, premium (prefilled from the quote), auto pricing switch with floor. Shows the SOL earned now and the worst case in plain words.
 4. **Portfolio.** Options I sold and options I hold, with live value, exercise value after slippage, countdowns and the right button for each state.

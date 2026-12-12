@@ -20,7 +20,10 @@ export async function cg(path: string, base = BASE): Promise<any> {
   throw new Error(`CoinGecko rate limited on ${path}`);
 }
 
-export type Pool = { address: string; name: string; dex: string; liquidityUsd: number; volume24hUsd: number; createdAt: string };
+export type Pool = {
+  address: string; name: string; dex: string; liquidityUsd: number; volume24hUsd: number; createdAt: string;
+  buyers24h: number; sellers24h: number; mcapUsd: number | null;
+};
 
 // Every pool CoinGecko tracks for the token, deepest first. Pools that claim millions in reserve
 // but trade almost nothing are spoofed and get dropped: they would fake both depth and price.
@@ -33,6 +36,10 @@ export async function pools(token: string): Promise<Pool[]> {
     liquidityUsd: Number(p.attributes.reserve_in_usd ?? 0),
     volume24hUsd: Number(p.attributes.volume_usd?.h24 ?? 0),
     createdAt: p.attributes.pool_created_at,
+    buyers24h: Number(p.attributes.transactions?.h24?.buyers ?? 0),
+    sellers24h: Number(p.attributes.transactions?.h24?.sellers ?? 0),
+    // circulating cap when CoinGecko has it, fully diluted otherwise
+    mcapUsd: Number(p.attributes.market_cap_usd) || Number(p.attributes.fdv_usd) || null,
   }));
   const sane = all.filter(p => !(p.liquidityUsd > 1_000_000 && p.volume24hUsd < p.liquidityUsd * 0.001));
   if (!sane.length) throw new Error("no pools for this token on CoinGecko");
@@ -213,6 +220,7 @@ export type Market = {
   hoursOfData: number; returns: number[]; biggestHourUp: number; biggestHourDown: number; change30d: number;
   maxTokensTradable: number; warnings: string[]; closes: { t: number; c: number }[];
   liquidityAllUsd: number; poolCount: number; holders: Holders; sources: string[];
+  volume24hAllUsd: number; buyers24h: number; sellers24h: number; mcapUsd: number | null;
 };
 
 export async function market(token: string): Promise<Market> {
@@ -253,6 +261,10 @@ export async function market(token: string): Promise<Market> {
     returns: rets, biggestHourUp: Math.exp(Math.max(0, ...raw)) - 1, biggestHourDown: Math.exp(Math.min(0, ...raw)) - 1,
     change30d: closes[closes.length - 1] / closes[0] - 1, maxTokensTradable: tokenReserve * (1 / 0.9 - 1), warnings, closes: series,
     liquidityAllUsd, poolCount: all.length, holders: hold, sources: SOURCES,
+    // Summed over pools. A wallet trading in two pools counts twice, close enough for a crowd gauge.
+    volume24hAllUsd: all.reduce((a, p) => a + p.volume24hUsd, 0),
+    buyers24h: all.reduce((a, p) => a + p.buyers24h, 0), sellers24h: all.reduce((a, p) => a + p.sellers24h, 0),
+    mcapUsd: pool.mcapUsd,
   };
 }
 

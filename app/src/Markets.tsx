@@ -1,19 +1,24 @@
 import { useEffect, useRef, useState } from "react";
 import { api, fetchOptions, type CoinRow, type SearchHit } from "./api";
-import { fmtChange, fmtPct, fmtUsd, odds } from "./econ";
+import { fmtBig, fmtChange, fmtPct, fmtUsd, odds } from "./econ";
 import { CoinMark, useAsync, VolBar } from "./ui";
 
-type Tab = "demo" | "trending" | "young";
+type Tab = "demo" | "trending" | "large" | "mid" | "tail";
 const TABS: [Tab, string, string][] = [
   ["demo", "Demo coins", "Six coins with devnet stand ins, ready to trade."],
-  ["trending", "Trending now", "CoinGecko's trending Solana pools, older than three days, ranked by what a call writer earns this week."],
-  ["young", "Young coins", "Pools 3 to 60 days old with $20k+ liquidity that pass CoinGecko's GT score and honeypot checks, ranked the same way."],
+  ["trending", "Trending", "CoinGecko's trending Solana pools, at least a week old and worth $1M or more, ranked by what a call writer earns this week."],
+  ["large", "Large caps", "Solana coins and memecoins worth $100M or more, biggest first. Bridged coins, stablecoins and staked SOL left out."],
+  ["mid", "Mid caps", "The same coins between $10M and $100M, biggest first."],
+  ["tail", "Long tail", "$1M to $10M. Most aren't on CoinGecko's main site, so these come from its onchain pool screen: a week or older, $20k+ liquidity, passing GT score and honeypot checks. Ranked by what a call writer earns this week."],
 ];
 const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const short = (m: string) => `${m.slice(0, 4)}…${m.slice(-4)}`;
 
 export function Markets() {
-  const [tab, setTab] = useState<Tab>(() => (sessionStorage.getItem("tab") as Tab) || "demo");
+  const [tab, setTab] = useState<Tab>(() => {
+    const t = sessionStorage.getItem("tab") as Tab;
+    return TABS.some(x => x[0] === t) ? t : "demo";
+  });
   useEffect(() => sessionStorage.setItem("tab", tab), [tab]);
   const rows = useAsync(() => (tab === "demo" ? api.coins() : api.discover(tab)), [tab], 120_000);
   const opts = useAsync(() => fetchOptions(), [], 30_000);
@@ -22,16 +27,11 @@ export function Markets() {
   return (
     <section className="markets">
       <div className="hero">
-        <h1>Options on the <i>long tail</i>.</h1>
+        <h1>Options on any Solana coin</h1>
         <p>
-          Crypto options exist for a handful of big coins. Bag Calls prices them for any Solana token from its own CoinGecko history,
-          and settles by delivery, so there is no oracle to trust and nobody gets liquidated.
+          Lock a coin you hold and sell a week of its upside for SOL, paid now. Or pay a small premium for the upside, or for a floor.
+          Prices come from each coin's own CoinGecko history. Settlement hands over the real coins, so there is no oracle and no liquidation.
         </p>
-        <div className="how">
-          <div><b>Holders</b> lock coins they keep anyway and sell calls on them. SOL lands now.</div>
-          <div><b>Buyers</b> get the upside, or a floor under a coin, for a fixed premium.</div>
-          <div><b>Every option</b> is fully backed: coins for calls, SOL for puts.</div>
-        </div>
       </div>
 
       <div className="board-tools">
@@ -45,7 +45,8 @@ export function Markets() {
       {rows.error && <p className="err">Price API is down: {rows.error}</p>}
       <div className="board">
         <div className="board-head">
-          <span>Coin</span><span>Price</span><span>30 days</span><span>Volatility, a year</span>
+          <span>Coin</span><span>Price, 30 days</span><span>Market cap</span><span>24h volume</span>
+          <span>Buyers / sellers, 24h</span><span>Volatility, a year</span>
           <span className="callc">Sell a 7 day call</span><span className="putc">Sell a 7 day put</span><span>Open</span>
         </div>
         {(rows.data ?? []).map(c => <Row key={c.mainnet} c={c} open={openBy(c.devnet)} showMint={tab !== "demo"} />)}
@@ -72,8 +73,10 @@ function Row({ c, open, showMint }: { c: CoinRow; open: number; showMint: boolea
         </span>
       </span>
       {c.error ? <span className="err wide">{c.error}</span> : <>
-        <span className="num">{fmtUsd(c.spotUsd!)}</span>
-        <span className={`num ${c.change30d! >= 0 ? "up" : "down"}`}>{fmtChange(c.change30d!)}</span>
+        <span className="num">{fmtUsd(c.spotUsd!)}<small className={c.change30d! >= 0 ? "up" : "down"}>{fmtChange(c.change30d!)}</small></span>
+        <span className="num">{fmtBig(c.mcapUsd)}</span>
+        <span className="num">{fmtBig(c.volume24hUsd)}</span>
+        <Crowd buyers={c.buyers24h} sellers={c.sellers24h} />
         <span><VolBar vol={c.volAnnual!} /></span>
         <span className="yield callc">
           <b>{fmtPct(c.call!.premiumPct)}</b>
@@ -86,6 +89,18 @@ function Row({ c, open, showMint }: { c: CoinRow; open: number; showMint: boolea
         <span className="num">{open || (c.devnet ? 0 : "·")}</span>
       </>}
     </a>
+  );
+}
+
+// Unique wallets on each side over 24 hours, and which side is heavier
+function Crowd({ buyers = 0, sellers = 0 }: { buyers?: number; sellers?: number }) {
+  if (!buyers && !sellers) return <span className="num muted">n/a</span>;
+  const b = buyers / (buyers + sellers);
+  return (
+    <span className="crowd num">
+      <span><b className="up">{buyers.toLocaleString()}</b> / <b className="down">{sellers.toLocaleString()}</b></span>
+      <i><em style={{ width: `${b * 100}%` }} /></i>
+    </span>
   );
 }
 

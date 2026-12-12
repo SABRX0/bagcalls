@@ -3,7 +3,7 @@
 import { market, ladder, price, type Kind, type Market } from "../pricing/engine";
 import demo from "./demo-coins.json";
 import { faucet, loadStandins, ops, standin, startPricer, type Coin } from "./devnet";
-import { list, search, type Candidate, type ListName } from "./discover";
+import { list, search, MIN_DAYS, MIN_MCAP, type Candidate, type ListName } from "./discover";
 import { isAddress, type Address } from "@solana/kit";
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -33,7 +33,7 @@ const coins: Coin[] = [...demoCoins, ...loadStandins()];
 const byAny = (t: string) => coins.find(c => c.mainnet === t || c.devnet === t);
 
 // One board row: price, vol, and what a writer earns at the suggested strike this week
-async function row(c: Coin & { image?: string | null }) {
+async function row(c: Coin & { image?: string | null; mcapUsd?: number | null }) {
   try {
     const m = await getMarket(c.mainnet);
     const calls = ladder(m, "call", 7), puts = ladder(m, "put", 7);
@@ -42,6 +42,7 @@ async function row(c: Coin & { image?: string | null }) {
     return { ...c, image: m.safety.image ?? c.image ?? null, spotUsd: m.spotUsd, spotSol: m.spotSol, volAnnual: m.volAnnual,
       change30d: m.change30d, liquidityUsd: m.liquidityAllUsd, warnings: m.warnings, whalePct: m.holders.whalePct,
       holders7dPct: m.holders.holders7dPct, hoursOfData: m.hoursOfData,
+      mcapUsd: c.mcapUsd ?? m.mcapUsd, volume24hUsd: m.volume24hAllUsd, buyers24h: m.buyers24h, sellers24h: m.sellers24h,
       call: { strike: calls.suggested, premiumPct: sc.premiumPct, pItm: sc.pItm },
       put: { strike: puts.suggested, premiumPct: sp.premiumPct, pItm: sp.pItm } };
   } catch (e: any) {
@@ -53,10 +54,10 @@ function ageLabel(iso: string) {
   const d = Math.floor((Date.now() - Date.parse(iso)) / 86400_000);
   return d < 1 ? "pool under a day old" : d === 1 ? "pool 1 day old" : `pool ${d} days old`;
 }
-const asCoin = (c: Candidate): Coin & { image: string | null } => {
+const asCoin = (c: Candidate): Coin & { image: string | null; mcapUsd: number | null } => {
   const known = byAny(c.mint);
   return { symbol: c.symbol, name: c.name, mainnet: c.mint, devnet: known?.devnet ?? null, decimals: known?.decimals,
-    kind: `${ageLabel(c.poolCreatedAt)} · ${c.dex}`, image: c.image };
+    kind: c.poolCreatedAt ? `${ageLabel(c.poolCreatedAt)} · ${c.dex}` : c.name, image: c.image, mcapUsd: c.mcapUsd ?? null };
 };
 
 // Discovery lists cost one CoinGecko call plus a market per coin: cache five minutes.
@@ -82,7 +83,25 @@ const num = (v: string | null, d: number, lo: number, hi: number) => {
   return Number.isFinite(n) ? Math.min(Math.max(n, lo), hi) : d;
 };
 
+// Every response: no framing (a wallet page inside someone else's frame can be clickjacked),
+// no MIME sniffing, no referrer leaking a wallet's coin page to outside sites.
+const SECURITY_HEADERS: Record<string, string> = {
+  "X-Frame-Options": "DENY",
+  "Content-Security-Policy": "frame-ancestors 'none'",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+};
+function secure(r: Response): Response {
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) r.headers.set(k, v);
+  return r;
+}
+
 async function api(url: URL, req: Request): Promise<Response> {
+  // POSTs must be JSON. A browser can't send that cross-site without a CORS preflight, which this
+  // server never answers, so another website can't fire faucet drips or coin adds through a visitor.
+  if (req.method === "POST" && !(req.headers.get("content-type") ?? "").startsWith("application/json")) {
+    return json({ error: "send JSON" }, 415);
+  }
   if (url.pathname === "/api/config") {
     const c = await ops();
     return json({ pricer: c?.payer.address ?? null, cluster: "devnet" });
@@ -97,11 +116,13 @@ async function api(url: URL, req: Request): Promise<Response> {
   if (url.pathname === "/api/coins") return json(await Promise.all(demoCoins.map(row)));
 
   if (url.pathname === "/api/discover") {
-    const name: ListName = url.searchParams.get("list") === "young" ? "young" : "trending";
+    const asked = url.searchParams.get("list") as ListName;
+    const name: ListName = (["trending", "large", "mid", "tail"] as const).includes(asked) ? asked : "trending";
     const rows = await cached(`list:${name}`, 300_000, async () => {
       const cands = await list(name);
       const out = await Promise.all(cands.map(c => row(asCoin(c))));
-      // best weekly income for a call writer first; coins that could not be priced last
+      // size tabs read biggest first; trending and the long tail lead with the best weekly income for a call writer
+      if (name === "large" || name === "mid") return out.sort((a: any, b: any) => (b.mcapUsd ?? -1) - (a.mcapUsd ?? -1));
       return out.sort((a: any, b: any) => (b.call?.premiumPct ?? -1) - (a.call?.premiumPct ?? -1));
     });
     return json(rows);
@@ -121,7 +142,8 @@ async function api(url: URL, req: Request): Promise<Response> {
     if (!BASE58.test(mint)) return json({ error: "bad token address" }, 400);
     const main = mainnetOf(mint);
     const m = await getMarket(main);
-    if (m.hoursOfData < 72) return json({ error: "Under three days of price history, too little to price an option." }, 400);
+    if (m.hoursOfData < MIN_DAYS * 24) return json({ error: "Under a week of price history, too little to price a week long option." }, 400);
+    if ((m.mcapUsd ?? 0) < MIN_MCAP) return json({ error: "Under $1M market cap, too small to list." }, 400);
     if (m.liquidityAllUsd < 10_000) return json({ error: "Under $10k of pool liquidity, too thin to exercise into." }, 400);
     if (m.safety.honeypot === "yes") return json({ error: "CoinGecko flags this coin as a honeypot." }, 400);
     const r = await standin(owner as Address, main, coins,
@@ -150,14 +172,14 @@ Bun.serve({
   async fetch(req) {
     const url = new URL(req.url);
     try {
-      if (url.pathname.startsWith("/api/")) return await api(url, req);
+      if (url.pathname.startsWith("/api/")) return secure(await api(url, req));
       const path = url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname.slice(1));
-      if (path.includes("..")) return new Response("bad path", { status: 400 });
+      if (path.includes("..")) return secure(new Response("bad path", { status: 400 }));
       const f = Bun.file(DIST + path);
-      if (await f.exists()) return new Response(f);
-      return new Response(Bun.file(DIST + "index.html")); // single page app routes
+      if (await f.exists()) return secure(new Response(f));
+      return secure(new Response(Bun.file(DIST + "index.html"))); // single page app routes
     } catch (e: any) {
-      return json({ error: e?.message ?? String(e) }, 502);
+      return secure(json({ error: e?.message ?? String(e) }, 502));
     }
   },
 });

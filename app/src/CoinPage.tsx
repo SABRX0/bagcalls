@@ -147,7 +147,7 @@ function StandinTicket({ token, symbol, onDone }: { token: string; symbol: strin
       <div className="stub"><span>DEVNET</span><b>ADD</b><span>{symbol}</span></div>
       <div className="ticket-body">
         <p>{symbol} is priced live, but it only exists on mainnet. Add it to the demo and we mint a devnet twin that carries its real CoinGecko price, then send you $500 of it to write options with.</p>
-        <p className="fine">Needs three days of history and $10k of liquidity.</p>
+        <p className="fine">Needs a week of history, $1M of market cap and $10k of liquidity.</p>
         <button className="go call" disabled={!me || busy} onClick={make}>{!me ? "Connect a wallet" : busy ? "Minting on devnet…" : `Add ${symbol} and send me some`}</button>
         {err && <p className="err">{err}</p>}
       </div>

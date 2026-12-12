@@ -18,8 +18,10 @@ CoinGecko decides which coins appear, what every option costs, and what warnings
 
 | Endpoint | Used for |
 |---|---|
-| `onchain/networks/solana/trending_pools` | The Trending board: what Solana trades right now, pools older than three days, ranked by what a call writer earns this week |
-| `onchain/pools/megafilter` | The Young coins board: pools 3 to 60 days old with $20k+ liquidity that pass the `good_gt_score` and `no_honeypot` checks |
+| `onchain/networks/solana/trending_pools` | The Trending board: what Solana trades right now, a week or older and $1M+, ranked by what a call writer earns this week |
+| `onchain/pools/megafilter` | The Long tail board: $1M to $10M coins, pools a week or older with $20k+ liquidity that pass the `good_gt_score` and `no_honeypot` checks |
+| `coins/markets` (by category) | The Large caps ($100M+) and Mid caps ($10M to $100M) boards: Solana memecoins and Solana native coins, minus stablecoins, staked SOL, wrapped, bridged and tokenized coins, and anything under $50k a day |
+| `coins/list?include_platform=true` | The Solana mint behind each of those coins |
 | `onchain/search/pools` | Search any coin by name or ticker; a pasted mint opens directly |
 
 **Pricing a coin**
@@ -97,7 +99,7 @@ bun run server                    # app and API on :8787
 Long tail coins only exist on mainnet. On devnet the app trades stand in tokens priced from the live mainnet coins. Everything onchain is real devnet state; every number is real mainnet data.
 
 * **Demo coins.** Six coins come ready: WIF, CLAUDIA, BRUH, JOB, NIO and the SpaceX xStock. The demo faucet sends a wallet about $500 of each.
-* **Any other coin.** Find it on Trending, Young coins or search, and press "Add". The server mints a devnet twin, sends you $500 of it, and the auto pricer starts covering it. The coin needs three days of history and $10k of liquidity.
+* **Any other coin.** Find it on Trending, Large caps, Mid caps, Long tail or search, and press "Add". The server mints a devnet twin, sends you $500 of it, and the auto pricer starts covering it. The coin needs a week of history, $1M of market cap and $10k of liquidity.
 
 ## Layout
 

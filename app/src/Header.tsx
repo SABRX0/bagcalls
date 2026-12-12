@@ -39,6 +39,7 @@ function WalletButton() {
       {open && (
         <div className="wallet-menu">
           {wallets.length === 0 && <p>No Solana wallet found. Install Phantom, Backpack or Solflare and switch it to devnet.</p>}
+          {wallets.length > 0 && <p className="safe">Devnet only. Every transaction is built for devnet, so it can't move mainnet funds, and this app never asks you to sign a message.</p>}
           {wallets.map(w => (
             <button key={w.name} onClick={() => { setOpen(false); connect(w); }}>
               {w.icon && <img src={w.icon} alt="" />}{w.name}
@@ -55,7 +56,6 @@ export function Header({ route }: { route: string }) {
   return (
     <header className="top">
       <a href="#/" className="brand">
-        <span className="mark">◑</span>
         <span className="word">bag calls</span>
         <span className="net">devnet</span>
       </a>
