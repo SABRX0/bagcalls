@@ -54,6 +54,29 @@ export async function ops() {
 
 export type Coin = { symbol: string; name?: string; kind?: string; image?: string | null; mainnet: string; devnet: string | null; decimals?: number };
 
+// ---------- SOL top ups ----------
+
+// AIDEV-NOTE: the demo wallet's SOL is the only thing a stranger can drain. Each wallet gets 0.05 SOL
+// once it is nearly empty (enough for about ten writes), and the whole demo gives out at most
+// DAILY_SOL a day. 10 SOL then serves roughly 150 testers. KV counts are loose, which is fine here.
+const TOP_UP = 50_000_000n;            // 0.05 SOL
+const NEARLY_EMPTY = 20_000_000n;      // under 0.02 SOL
+const KEEP = 500_000_000n;             // never take the demo wallet under 0.5 SOL (mint rent, pricer fees)
+const DAILY_SOL = 1.5;
+
+async function topUp(store: Store, c: NonNullable<Awaited<ReturnType<typeof ops>>>, owner: Address): Promise<number> {
+  const day = `sol:${new Date().toISOString().slice(0, 10)}`;
+  const given = Number(await store.get(day) ?? 0);
+  if (given + 0.05 > DAILY_SOL) return 0;
+  const [mine, opsBal] = await Promise.all([
+    c.rpc.getBalance(owner).send().then(r => r.value),
+    c.rpc.getBalance(c.payer.address).send().then(r => r.value),
+  ]);
+  if (mine >= NEARLY_EMPTY || opsBal < KEEP + TOP_UP) return 0;
+  await store.put(day, String(given + 0.05), 2 * 86400);
+  return 0.05;
+}
+
 // ---------- faucet ----------
 
 const USD_PER_COIN = 500;
@@ -76,13 +99,11 @@ export async function faucet(store: Store, owner: Address, coins: Coin[], market
       mintAuthority: c.payer, amount: BigInt(tokens) * 10n ** BigInt(dec), decimals: dec,
     }));
   }
-  // a little SOL for fees, if the ops wallet can spare it
-  let sol = 0;
-  const opsBal = (await c.rpc.getBalance(c.payer.address).send()).value;
-  if (opsBal > 2_000_000_000n) sol = 0.2;
+  // a little SOL for fees, only to a nearly empty wallet and inside the daily budget
+  const sol = await topUp(store, c, owner);
   // One plan for everything, so the planner packs it into as few transactions as fit:
   // public devnet refuses the websocket when a drip opens six confirmations at once.
-  if (sol) plans.push(singleInstructionPlan(getTransferSolInstruction({ source: c.payer, destination: owner, amount: lamports(BigInt(sol * 1e9)) })));
+  if (sol) plans.push(singleInstructionPlan(getTransferSolInstruction({ source: c.payer, destination: owner, amount: lamports(TOP_UP) })));
   const result: any = await c.sendTransactions(sequentialInstructionPlan(plans));
   const sigs: string[] = [];
   const walk = (r: any) => { if (r?.context?.signature) sigs.push(r.context.signature); (r?.plans ?? []).forEach(walk); };
@@ -126,15 +147,8 @@ export async function standin(
     mintAuthority: c.payer, amount: BigInt(tokens) * 10n ** BigInt(dec), decimals: dec,
   }));
   // A fresh wallet can't pay the fee to write anything. Top it up a little while the demo wallet can spare it.
-  let sol = 0;
-  const [mine, opsBal] = await Promise.all([
-    c.rpc.getBalance(owner).send().then(r => r.value),
-    c.rpc.getBalance(c.payer.address).send().then(r => r.value),
-  ]);
-  if (mine < 20_000_000n && opsBal > 250_000_000n) {
-    sol = 0.05;
-    plans.push(singleInstructionPlan(getTransferSolInstruction({ source: c.payer, destination: owner, amount: lamports(50_000_000n) })));
-  }
+  const sol = await topUp(store, c, owner);
+  if (sol) plans.push(singleInstructionPlan(getTransferSolInstruction({ source: c.payer, destination: owner, amount: lamports(TOP_UP) })));
   await c.sendTransactions(sequentialInstructionPlan(plans));
   await mark(store, key, 600);
   if (fresh) {
