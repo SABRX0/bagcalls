@@ -29,7 +29,7 @@ const c = await createClient().use(signer(ops)).use(solanaRpc({ rpcUrl: RPC_URL,
 // Both test wallets get fee money (and the buyer its premium) from the demo wallet.
 await c.sendTransaction([
   getTransferSolInstruction({ source: ops, destination: holder.address, amount: lamports(30_000_000n) }),
-  getTransferSolInstruction({ source: ops, destination: buyer.address, amount: lamports(50_000_000n) }),
+  getTransferSolInstruction({ source: ops, destination: buyer.address, amount: lamports(200_000_000n) }),
 ]);
 console.log("holder", holder.address, "buyer", buyer.address);
 
@@ -192,10 +192,14 @@ await scrollTo(0);
 
 await cap("A holder connects a devnet wallet.");
 await connect("Test wallet, holder");
-const get = page.getByRole("button", { name: new RegExp(`Get \\$500 of`) });
+// a coin already on devnet shows "Get $500 of X"; a new one shows "Add X and send me some"
+const get = page.getByRole("button", { name: /Get \$500 of|and send me some/ });
 await cap(`No ${COIN} on devnet yet? One tap mints a devnet twin at the real price.`);
 await click(get);
-await page.locator(".drip em").waitFor({ timeout: 120_000 });
+await Promise.race([
+  page.locator(".drip em").waitFor({ timeout: 120_000 }),
+  page.locator(".ticket input[inputmode=decimal]").first().waitFor({ timeout: 120_000 }),
+]);
 await sleep(1800);
 
 await cap(`Lock ${Number(LOCK).toLocaleString()} ${COIN} and sell a call on them.`);
