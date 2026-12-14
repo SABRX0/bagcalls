@@ -109,6 +109,7 @@ bun run build
 bunx wrangler kv namespace create STORE                     # put the id in wrangler.toml
 security find-generic-password -s coingecko -w | bunx wrangler secret put CG_KEY
 bunx wrangler secret put OPS_KEY < keys/ops.json            # devnet ops keypair
+bunx wrangler secret put RPC_URL                            # keyed devnet RPC: public devnet blocks Workers
 bunx wrangler deploy
 ```
 
